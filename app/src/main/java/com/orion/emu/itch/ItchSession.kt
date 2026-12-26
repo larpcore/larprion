@@ -22,6 +22,9 @@ class ItchAccount(context: Context) {
 
     fun signedIn(): Boolean = preferences.contains("secret")
 
+    /** A browser sign-in carries only the permissions it asked for, unlike a key from the account settings. */
+    fun browserLogin(): Boolean = preferences.getBoolean("browser", false)
+
     fun apiKey(): String? {
         val sealed = preferences.getString("secret", null) ?: return null
         val text = runCatching {
@@ -33,7 +36,7 @@ class ItchAccount(context: Context) {
         return runCatching { JSONObject(text).optString("apiKey").takeIf { it.isNotBlank() } }.getOrNull()
     }
 
-    fun save(apiKey: String, accountId: String, userName: String) {
+    fun save(apiKey: String, accountId: String, userName: String, browser: Boolean = false) {
         val payload = JSONObject().put("apiKey", apiKey).put("account", accountId).put("username", userName).toString()
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -42,6 +45,7 @@ class ItchAccount(context: Context) {
         preferences.edit()
             .putString("name", userName.ifBlank { "itch.io" })
             .putString("secret", Base64.encodeToString(sealed, Base64.NO_WRAP))
+            .putBoolean("browser", browser)
             .apply()
     }
 
@@ -84,6 +88,8 @@ class ItchSession(private val account: ItchAccount) {
     fun name(): String? = account.name()
 
     fun apiKey(): String? = account.apiKey()
+
+    fun canSearch(): Boolean = account.signedIn() && !account.browserLogin()
 
     fun signIn(token: String): Pair<String, String> {
         val clean = token.trim()

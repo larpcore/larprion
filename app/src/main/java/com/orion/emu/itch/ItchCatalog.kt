@@ -259,14 +259,14 @@ object ItchCatalog {
                     var exhausted = false
                     val rows = if (query.search.isBlank()) {
                         feed(app, session, query, next, force).also { exhausted = it.isEmpty() }
-                    } else if (!filtered && (session.signedIn() || slug(query.search) in genres + tags + adultTags)) {
+                    } else if (!filtered && (session.canSearch() || slug(query.search) in genres + tags + adultTags)) {
                         val name = slug(query.search)
                         val named = when (name) {
                             in genres -> feed(app, session, ItchBrowseQuery(genre = name), next, force)
                             in tags, in adultTags -> feed(app, session, ItchBrowseQuery(tag = name), next, force)
                             else -> emptyList()
                         }
-                        val titled = if (session.signedIn()) ItchApi.search(session, query.search, next) else emptyList()
+                        val titled = if (session.canSearch()) ItchApi.search(session, query.search, next) else emptyList()
                         (titled.filter { allowed(it.title + " " + it.description) } + named).also { exhausted = it.isEmpty() }
                     } else {
                         // itch.io cannot search inside a filter, so read its pages and match them here

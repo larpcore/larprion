@@ -117,7 +117,12 @@ object ItchApi {
     fun signIn(session: ItchSession, token: String): Pair<String, String> {
         val clean = token.trim()
         require(validKey(clean)) { "Enter a valid itch.io API key" }
-        val user = checkResponse(session.apiGet("$BASE/profile", clean)).getJSONObject("user")
+        return profile(session, clean)
+    }
+
+    /** Who [token], an API key or a browser sign-in token, belongs to. */
+    fun profile(session: ItchSession, token: String): Pair<String, String> {
+        val user = checkResponse(session.apiGet("$BASE/profile", token)).getJSONObject("user")
         val id = user.optLong("id")
         require(id > 0) { "itch.io did not identify your account" }
         val name = user.optString("display_name").ifBlank { user.optString("username") }.ifBlank { "itch.io" }

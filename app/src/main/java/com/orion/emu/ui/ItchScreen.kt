@@ -89,7 +89,7 @@ private const val ITCH_CHOOSE = "?"
 private fun itchPlaces(context: android.content.Context): List<String?> = StorageVolumes.storePlaces(context, "itch.io")
 private fun itchPlaceName(context: android.content.Context, path: String?): String = StorageVolumes.storePlaceName(context, path, "itch.io", ITCH_CHOOSE)
 
-/** itch.io: API key sign-in, account overview, downloads, and catalog browser. */
+/** itch.io: browser or API key sign-in, account overview, downloads, and catalog browser. */
 @Composable
 fun ItchScreen(model: LibraryViewModel, host: Host) {
     val itch: ItchModel = viewModel()
@@ -184,6 +184,12 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
                                 }
                                 SettingsGroup("Sign in") {
                                     SettingRow(
+                                        "Log in with itch.io",
+                                        detail = "Sign in on itch.io's page in your browser and approve Orion.",
+                                        icon = Icons.Itch,
+                                        onClick = { com.orion.emu.itch.ItchLogin.start(context) },
+                                    )
+                                    SettingRow(
                                         "With an itch.io API key",
                                         detail = "Paste a key from your itch.io account settings. Orion keeps it locked to this phone.",
                                         icon = Icons.Key,
@@ -201,7 +207,7 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    "Orion keeps only your itch.io API key, locked to this phone, never your password. Orion is not made or endorsed by itch.io.",
+                                    "Orion never sees your password. Your itch.io sign-in is locked to this phone. Orion is not made or endorsed by itch.io.",
                                     Modifier.padding(horizontal = 16.dp),
                                     color = InkFaint,
                                     style = MaterialTheme.typography.bodySmall,
@@ -301,7 +307,7 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
     if (leaving) {
         GlassDialog("Sign out of itch.io?", { leaving = false }) {
             Text(
-                "Orion forgets your itch.io key and library list. Games already installed stay on the phone.",
+                "Orion forgets your itch.io sign-in and library list. Games already installed stay on the phone.",
                 Modifier.padding(horizontal = 4.dp),
                 color = InkSoft,
                 style = MaterialTheme.typography.bodyMedium,
@@ -805,7 +811,7 @@ internal fun ItchGameDialog(
             val missing = missingLink()
             if (missing != null) OfflineNotice("Installing needs the internet.", Modifier.padding(bottom = 6.dp))
             if (itch.account == null) {
-                OfflineNotice("Sign in with an itch.io API key on the itch.io page to download.", Modifier.padding(bottom = 6.dp))
+                OfflineNotice("Sign in on the itch.io page to download.", Modifier.padding(bottom = 6.dp))
             }
             val unknown = if (game.id in itch.looking) "Reading…" else if (game.id in itch.unanswered || missing != null) "Not known yet" else "…"
             SettingRow(

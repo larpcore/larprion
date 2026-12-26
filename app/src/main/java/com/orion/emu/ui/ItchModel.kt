@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.orion.emu.itch.ItchAccount
 import com.orion.emu.itch.ItchGame
 import com.orion.emu.itch.ItchLibrary
+import com.orion.emu.itch.ItchLogin
 import com.orion.emu.itch.ItchLook
 import com.orion.emu.itch.ItchLooks
 import com.orion.emu.itch.ItchSession
@@ -48,6 +49,26 @@ class ItchModel(application: Application) : AndroidViewModel(application) {
     init {
         reload(autoRefresh = true)
         viewModelScope.launch { seen = withContext(Dispatchers.IO) { looks.all() } }
+        viewModelScope.launch { ItchLogin.state.collect { browserLogin(it) } }
+    }
+
+    private fun browserLogin(step: ItchLogin.State) {
+        when (step) {
+            ItchLogin.State.Idle -> Unit
+            ItchLogin.State.Working -> reading = "Signing in…"
+            ItchLogin.State.Done -> {
+                ItchLogin.state.value = ItchLogin.State.Idle
+                account = session.name()
+                signingIn = false
+                reading = null
+                refresh()
+            }
+            is ItchLogin.State.Failed -> {
+                ItchLogin.state.value = ItchLogin.State.Idle
+                reading = null
+                message = step.message
+            }
+        }
     }
 
     fun look(game: ItchGame) {
