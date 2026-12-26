@@ -1,6 +1,9 @@
 package com.orion.emu.itch
 
 import com.orion.emu.library.StoreQueue
+import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.libarchive.ArchiveEntry
+import me.zhanghai.android.libarchive.ArchiveException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -14,6 +17,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
@@ -214,13 +218,68 @@ object ItchInstaller {
                             target.outputStream().use { output -> copyBounded(input, output, cancelled) }
                         }
                     }
-                    else -> throw StoreQueue.Hopeless("Unsupported package format: ${archive.name}")
+                    else -> extractOther(archive, destination, cancelled)
                 }
             }
         }
         destination.walkTopDown().forEach {
             if (cancelled()) throw ItchCancelled()
             if (Files.isSymbolicLink(it.toPath())) throw StoreQueue.Hopeless("Game archive contains symbolic links")
+        }
+    }
+
+    /** Everything libarchive reads that the branches above do not: .rar (4 and 5), .cab, .iso, .tar.bz2 and more. */
+    private fun extractOther(archive: File, destination: File, cancelled: () -> Boolean) {
+        val unsupported = "Unsupported package format: ${archive.name}"
+        try {
+            val handle = Archive.readNew()
+            try {
+                Archive.readSupportFilterAll(handle)
+                Archive.readSupportFormatAll(handle)
+                Archive.readOpenFileName(handle, archive.path.toByteArray(), 256L * 1024)
+                val buffer = ByteBuffer.allocateDirect(256 * 1024)
+                var files = 0
+                while (true) {
+                    if (cancelled()) throw ItchCancelled()
+                    val entry = Archive.readNextHeader(handle)
+                    if (entry == 0L) break
+                    val name = ArchiveEntry.pathnameUtf8(entry)
+                        ?: ArchiveEntry.pathname(entry)?.toString(Charsets.UTF_8)
+                        ?: throw StoreQueue.Hopeless(unsupported)
+                    val relative = name.replace('\\', '/').trimEnd('/').removePrefix("./")
+                    if (relative.isEmpty() || relative == ".") continue
+                    val type = ArchiveEntry.filetype(entry)
+                    if (type == ArchiveEntry.AE_IFLNK || ArchiveEntry.hardlink(entry) != null) {
+                        throw StoreQueue.Hopeless("Game archive contains links")
+                    }
+                    val target = safePath(destination, relative)
+                    if (type == ArchiveEntry.AE_IFDIR) {
+                        target.mkdirs()
+                        continue
+                    }
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { output ->
+                        while (true) {
+                            if (cancelled()) throw ItchCancelled()
+                            buffer.clear()
+                            Archive.readData(handle, buffer)
+                            buffer.flip()
+                            if (!buffer.hasRemaining()) break
+                            if ((target.parentFile?.usableSpace ?: Long.MAX_VALUE) <= buffer.remaining() + 1024 * 1024L) {
+                                throw IOException("Not enough space for this game")
+                            }
+                            output.channel.write(buffer)
+                        }
+                    }
+                    files++
+                }
+                if (files == 0) throw StoreQueue.Hopeless(unsupported)
+            } finally {
+                Archive.readFree(handle)
+            }
+        } catch (e: ArchiveException) {
+            // damaged, password-protected, one part of a split set, or not an archive at all
+            throw StoreQueue.Hopeless("Could not open ${archive.name}: ${e.message}")
         }
     }
 

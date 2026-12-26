@@ -808,17 +808,25 @@ internal fun ItchGameDialog(
                     )
                 }
             }
+            forceNote?.let { Text(it, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(12.dp))
+            val failed = download?.step == ItchDownload.Step.FAILED
+            // nothing was fetched because there is no Windows package: Force download is the way on, not another try
+            val nonePackaged = failed && install == null && itch.account != null &&
+                (game.id in itch.unanswered || download?.message?.contains("no supported Windows") == true)
             ButtonRow {
-                if (running) GlassButton("Pause") { ItchDownloads.pause(key) }
-                else AccentButton(if (install != null) "Resume" else "Try again", icon = Icons.Download) {
-                    ItchDownloads.clear(key)
-                    ItchDownloads.start(context, game, chosenUpload?.id)
-                }
                 GlassButton("Close", onClick = close)
+                if (running) GlassButton("Pause") { ItchDownloads.pause(key) }
+                else if (nonePackaged) AccentButton("Force download", icon = Icons.Download) { force() }
+                else AccentButton(if (failed) "Try again" else "Resume", icon = Icons.Download) {
+                    ItchDownloads.clear(key)
+                    // a fetch already begun keeps its own file, which may be one Force download picked
+                    ItchDownloads.start(context, game, if (install != null) null else chosenUpload?.id)
+                }
             }
-            if (download?.step == ItchDownload.Step.FAILED && itch.account != null) {
-                SettingRow("Force download", detail = forceNote ?: "Pick any file itch.io offers. It may not run.", icon = Icons.Download, onClick = { force() })
+            if (failed && !nonePackaged && itch.account != null) {
+                Spacer(Modifier.height(4.dp))
+                SettingRow("Choose another file", icon = Icons.Package, onClick = { force() })
             }
             if (!running && install != null) {
                 Spacer(Modifier.height(4.dp))
@@ -877,15 +885,19 @@ internal fun ItchGameDialog(
                 SettingRow("Package", value = chosenUpload.name, icon = Icons.Package, trailing = {})
             }
             SettingRow("Install to", value = itchPlaceName(context, base), icon = Icons.Folder, onClick = { placing = true })
-            if (game.id in itch.unanswered && itch.account != null && missing == null) {
-                SettingRow("Force download", detail = forceNote ?: "Pick any file itch.io offers. It may not run.", icon = Icons.Download, onClick = { force() })
-            }
+            // no Windows package to offer: Force download takes Install's place
+            val nonePackaged = game.id in itch.unanswered && itch.account != null && missing == null
+            forceNote?.let { Text(it, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(10.dp))
             ButtonRow {
                 GlassButton("Cancel", onClick = close)
-                AccentButton("Install", icon = Icons.Download, enabled = missing == null && itch.account != null) {
-                    ItchDownloads.clear(key)
-                    ItchDownloads.start(context, game, chosenUpload?.id)
+                if (nonePackaged) {
+                    AccentButton("Force download", icon = Icons.Download) { force() }
+                } else {
+                    AccentButton("Install", icon = Icons.Download, enabled = missing == null && itch.account != null) {
+                        ItchDownloads.clear(key)
+                        ItchDownloads.start(context, game, chosenUpload?.id)
+                    }
                 }
             }
         }

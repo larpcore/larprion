@@ -251,7 +251,8 @@ object ItchDownloads {
         put(ItchDownload(key, resolved.id, resolved.title, ItchDownload.Step.DOWNLOADING, 0L, upload.size))
         began()
 
-        val bytes = ItchInstaller.download(
+        // A fetch that is already whole (it failed while unpacking) is unpacked again, not fetched again.
+        val bytes = if (upload.size > 0 && archive.length() == upload.size) upload.size else ItchInstaller.download(
             session = session,
             url = downloadUrl,
             destination = archive,

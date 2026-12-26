@@ -88,7 +88,7 @@ internal fun sha256(text: String): String =
 object ItchApi {
     const val KEYS_URL = "https://itch.io/user/settings/api-keys"
     private const val BASE = "https://api.itch.io"
-    private val SUPPORTED_EXTENSIONS = listOf(".zip", ".7z", ".exe", ".tar.gz", ".tar.xz")
+    private val SUPPORTED_EXTENSIONS = listOf(".zip", ".7z", ".rar", ".exe", ".tar.gz", ".tar.xz")
 
     /** Validates and canonicalizes an itch.io game URL (`https://<creator>.itch.io/<slug>`). */
     fun gameUrl(url: String): String {
