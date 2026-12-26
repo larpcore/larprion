@@ -32,7 +32,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -288,6 +293,11 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
     }
 }
 
+private val itchScroll = mutableMapOf<ItchBrowseQuery, LazyGridState>()
+
+private fun itchLabel(slug: String) = slug.replace('-', ' ').replaceFirstChar { it.uppercase() }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ItchBrowseSheet(
     page: PaddingValues,
@@ -296,131 +306,167 @@ private fun ItchBrowseSheet(
 ) {
     val context = LocalContext.current
     val snapshot by ItchCatalog.state.collectAsState()
-    var search by remember { mutableStateOf(snapshot.query.search) }
+    val query = snapshot.query
+    var search by remember { mutableStateOf(query.search) }
+    var picking by remember { mutableStateOf<String?>(null) }
+    var pulled by remember { mutableStateOf(false) }
+    val grid = remember(query) { itchScroll.getOrPut(query) { LazyGridState() } }
+    val pull = rememberPullToRefreshState()
 
     LaunchedEffect(Unit) {
         ItchCatalog.open(context)
     }
+    LaunchedEffect(snapshot.loading) {
+        if (!snapshot.loading) pulled = false
+    }
     LaunchedEffect(search) {
         val trimmed = search.trim()
-        if (trimmed != snapshot.query.search) {
+        if (trimmed != ItchCatalog.state.value.query.search) {
             if (trimmed.isNotEmpty()) {
                 kotlinx.coroutines.delay(350L)
                 ItchCatalog.open(context, ItchBrowseQuery(search = trimmed, feedOnly = true))
-            } else if (snapshot.query.search.isNotEmpty()) {
+            } else {
                 ItchCatalog.open(context, ItchBrowseQuery())
             }
         }
     }
 
+    fun show(next: ItchBrowseQuery) {
+        search = ""
+        ItchCatalog.open(context, next)
+    }
+
+    val pick: (ItchGame) -> Unit = { game ->
+        ItchCatalog.rememberGame(context, game)
+        onPick(game)
+    }
+    val base = query.copy(search = "", feedOnly = false)
+    val sorts = ItchCatalog.sorts.map { it to itchLabel(it) }
+    val prices = listOf("any" to "Any price", "price-free" to "Free", "on-sale" to "On sale", "store" to "Paid")
+    val genres = listOf("" to "All categories") + ItchCatalog.genres.map { it to itchLabel(it) }
+    val tags = listOf("" to "Any tag") + ItchCatalog.tags.map { it to itchLabel(it) }
+
     PinnedPage(page, scrolled = { false }, header = {
         ScreenTitle("Browse itch.io", onBack = onBack, mark = Icons.Itch)
     }) { inner ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = pulled,
+            onRefresh = {
+                pulled = true
+                ItchCatalog.open(context, query, force = true)
+            },
             modifier = Modifier.fillMaxSize(),
-            contentPadding = inner,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassField(
-                        value = search,
-                        onChange = { search = it },
-                        hint = "Search itch.io (requires sign-in)",
-                        icon = Icons.Find,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val filters = listOf(
-                            "Discover" to ItchBrowseQuery(),
-                            "Free" to ItchBrowseQuery(price = "price-free"),
-                            "On sale" to ItchBrowseQuery(price = "on-sale"),
-                            "Newest" to ItchBrowseQuery(sort = "newest"),
-                            "Top rated" to ItchBrowseQuery(sort = "top-rated"),
-                        )
-                        items(filters) { (label, q) ->
-                            val active = snapshot.query == q
-                            if (active) {
-                                AccentButton(label) { ItchCatalog.open(context, q) }
-                            } else {
-                                GlassButton(label) {
-                                    search = ""
-                                    ItchCatalog.open(context, q)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (snapshot.error.isNotBlank()) {
-                item {
-                    SettingsGroup(null) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(snapshot.error, color = Danger, style = MaterialTheme.typography.bodyMedium)
-                            GlassButton("Try again") { ItchCatalog.open(context, snapshot.query, force = true) }
-                        }
-                    }
-                }
-            }
-
-            if (snapshot.loading && snapshot.sections.isEmpty() && snapshot.games.isEmpty()) {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                        CircularProgressIndicator(color = Amber)
-                    }
-                }
-            }
-
-            if (snapshot.query.featured) {
-                val titles = listOf(
-                    "free" to "Free Windows games",
-                    "popular" to "Popular",
-                    "newest" to "Newest",
-                    "sale" to "On sale",
+            state = pull,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pull,
+                    isRefreshing = pulled,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = inner.calculateTopPadding()),
                 )
-                titles.forEach { (key, title) ->
-                    val list = snapshot.sections[key].orEmpty()
-                    if (list.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(title, color = Ink, style = MaterialTheme.typography.titleMedium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(list, key = { it.id }) { game ->
-                                        ItchCatalogCard(game, Modifier.width(156.dp)) {
-                                            ItchCatalog.rememberGame(context, game)
-                                            onPick(game)
-                                        }
-                                    }
-                                }
+            },
+        ) {
+            LazyVerticalGrid(
+                GridCells.Adaptive(100.dp),
+                Modifier.fillMaxSize(),
+                state = grid,
+                contentPadding = inner,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassField(
+                            value = search,
+                            onChange = { search = it },
+                            hint = "Search itch.io (requires sign-in)",
+                            icon = Icons.Find,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                if (query.featured) AccentButton("Discover") { show(ItchBrowseQuery()) }
+                                else GlassButton("Discover") { show(ItchBrowseQuery()) }
+                            }
+                            item { GlassButton(sorts.first { it.first == query.sort }.second) { picking = "sort" } }
+                            item { GlassButton(prices.first { it.first == query.price }.second) { picking = "price" } }
+                            item { GlassButton(genres.first { it.first == query.genre }.second) { picking = "genre" } }
+                            item { GlassButton(tags.firstOrNull { it.first == query.tag }?.second ?: query.tag) { picking = "tag" } }
+                        }
+                    }
+                }
+
+                if (snapshot.error.isNotBlank()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SettingsGroup(null) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(snapshot.error, color = Danger, style = MaterialTheme.typography.bodyMedium)
+                                GlassButton("Try again") { ItchCatalog.open(context, query, force = true) }
                             }
                         }
                     }
                 }
-            } else {
-                items(snapshot.games, key = { it.id }) { game ->
-                    SettingRow(
-                        title = game.title,
-                        value = if (game.free) "Free" else game.price.ifBlank { null },
-                        detail = game.description.take(90).ifBlank { game.id.removePrefix("https://") },
-                        icon = Icons.Itch,
-                        onClick = {
-                            ItchCatalog.rememberGame(context, game)
-                            onPick(game)
-                        },
-                    )
+
+                if (snapshot.loading && snapshot.sections.isEmpty() && snapshot.games.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                            CircularProgressIndicator(color = Amber)
+                        }
+                    }
                 }
-                if (snapshot.more && snapshot.games.isNotEmpty()) {
-                    item {
-                        GlassButton(
-                            if (snapshot.loading) "Loading…" else "Load more",
-                            Modifier.fillMaxWidth(),
-                            enabled = !snapshot.loading,
-                        ) {
-                            ItchCatalog.open(context, snapshot.query, more = true)
+
+                if (query.featured) {
+                    listOf(
+                        "free" to "Free Windows games",
+                        "popular" to "Popular",
+                        "newest" to "Newest",
+                        "sale" to "On sale",
+                    ).forEach { (key, title) ->
+                        val list = snapshot.sections[key].orEmpty().take(9)
+                        if (list.isNotEmpty()) {
+                            item(key = "title-$key", span = { GridItemSpan(maxLineSpan) }) {
+                                Text(title, color = Ink, style = MaterialTheme.typography.titleMedium)
+                            }
+                            items(list, key = { "$key-${it.id}" }) { game ->
+                                ItchCatalogCard(game) { pick(game) }
+                            }
+                        }
+                    }
+                } else {
+                    items(snapshot.games, key = { it.id }) { game ->
+                        ItchCatalogCard(game) { pick(game) }
+                    }
+                    if (snapshot.more && snapshot.games.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            GlassButton(
+                                if (snapshot.loading) "Loading…" else "Load more",
+                                Modifier.fillMaxWidth(),
+                                enabled = !snapshot.loading,
+                            ) {
+                                ItchCatalog.open(context, query, more = true)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    picking?.let { kind ->
+        val (title, options, current) = when (kind) {
+            "sort" -> Triple("Sort by", sorts, query.sort)
+            "price" -> Triple("Price", prices, query.price)
+            "genre" -> Triple("Category", genres, query.genre)
+            else -> Triple("Tag", tags, query.tag)
+        }
+        ChoiceDialog(title, options, current, { picking = null }) { picked ->
+            picking = null
+            show(
+                when (kind) {
+                    "sort" -> base.copy(sort = picked, feedOnly = true)
+                    "price" -> base.copy(price = picked)
+                    "genre" -> base.copy(genre = picked)
+                    else -> base.copy(tag = picked)
+                },
+            )
         }
     }
 }

@@ -28,8 +28,9 @@ data class ItchBrowseQuery(
     val price: String = "any",
     val tag: String = "",
     val feedOnly: Boolean = false,
+    val genre: String = "",
 ) {
-    val featured: Boolean get() = !feedOnly && search.isBlank() && sort == "popular" && price == "any" && tag.isBlank()
+    val featured: Boolean get() = !feedOnly && search.isBlank() && sort == "popular" && price == "any" && tag.isBlank() && genre.isBlank()
 }
 
 data class ItchCatalogSnapshot(
@@ -52,10 +53,17 @@ object ItchCatalog {
     private var job: Job? = null
     private val generation = AtomicInteger()
     private val known = ConcurrentHashMap<String, ItchGame>()
-    private var refreshed = 0L
+    private const val FRESH = 3 * 3600_000L
+    private val memory = ConcurrentHashMap<ItchBrowseQuery, Pair<Long, ItchCatalogSnapshot>>()
 
     val sorts = listOf("popular", "newest", "top-rated", "top-sellers", "new-and-popular")
     val prices = listOf("any", "price-free", "on-sale", "store")
+    val genres = listOf(
+        "action", "adventure", "card-game", "educational", "fighting", "interactive-fiction",
+        "platformer", "puzzle", "racing", "rhythm", "role-playing", "shooter", "simulation",
+        "sports", "strategy", "survival", "visual-novel", "other",
+    )
+    val tags = listOf("2d", "3d", "anime", "horror", "multiplayer", "pixel-art", "retro", "roguelike", "singleplayer", "story-rich")
 
     fun game(id: String): ItchGame? = known[id]
 
@@ -83,6 +91,7 @@ object ItchCatalog {
         val parts = listOfNotNull(
             query.sort.takeUnless { it == "popular" },
             query.price.takeUnless { it == "any" },
+            query.genre.takeIf { it in genres }?.let { "genre-$it" },
             "platform-windows",
             tag.takeIf { it.isNotBlank() }?.let { "tag-$it" },
         )
@@ -115,7 +124,7 @@ object ItchCatalog {
             val free = price in listOf("$0.00", "0.00", "Free", "free") || "[Free]" in rawTitle
             val descHtml = item.textOf("description")
             val desc = runCatching {
-                Html.fromHtml(descHtml, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+                Html.fromHtml(descHtml, Html.FROM_HTML_MODE_COMPACT).toString().replace("\uFFFC", "").trim()
             }.getOrElse { descHtml.replace(Regex("<[^>]+>"), " ").trim() }.take(2500)
             val image = item.textOf("imageurl")
             val createDate = item.textOf("createDate")
@@ -138,15 +147,38 @@ object ItchCatalog {
         return nodes.item(0).textContent.orEmpty().trim()
     }
 
+    private fun cacheFile(context: Context, url: String) = File(context.cacheDir, "itch-catalog/${sha256(url)}.json")
+
+    private fun fresh(file: File) = file.isFile && System.currentTimeMillis() - file.lastModified() < FRESH
+
+    private fun read(file: File): List<ItchGame>? = runCatching {
+        val rows = JSONArray(file.readText())
+        (0 until rows.length()).mapNotNull { ItchGame.fromJson(rows.getJSONObject(it)) }
+    }.getOrNull()
+
+    private val featuredFeeds = listOf(
+        "newest" to ItchBrowseQuery(sort = "newest"),
+        "sale" to ItchBrowseQuery(price = "on-sale"),
+        "free" to ItchBrowseQuery(price = "price-free"),
+        "popular" to ItchBrowseQuery(),
+    )
+
+    /** What is already on disk, however old, so the page is never blank while it reloads. */
+    private fun saved(context: Context, query: ItchBrowseQuery): ItchCatalogSnapshot {
+        if (query.featured) {
+            val sections = featuredFeeds.mapNotNull { (key, q) -> read(cacheFile(context, url(q, 1)))?.let { key to it } }.toMap()
+            sections.values.flatten().forEach { known[it.id] = it }
+            return ItchCatalogSnapshot(query = query, sections = sections)
+        }
+        val games = if (query.search.isBlank()) read(cacheFile(context, url(query, 1))).orEmpty() else emptyList()
+        games.forEach { known[it.id] = it }
+        return ItchCatalogSnapshot(query = query, games = games, page = if (games.isEmpty()) 0 else 1)
+    }
+
     private fun feed(context: Context, session: ItchSession, query: ItchBrowseQuery, page: Int, force: Boolean): List<ItchGame> {
         val url = url(query, page)
-        val file = File(context.cacheDir, "itch-catalog/${sha256(url)}.json")
-        if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < 3 * 3600_000L) {
-            runCatching {
-                val rows = JSONArray(file.readText())
-                return (0 until rows.length()).mapNotNull { ItchGame.fromJson(rows.getJSONObject(it)) }
-            }
-        }
+        val file = cacheFile(context, url)
+        if (!force && fresh(file)) read(file)?.let { return it }
         val result = parseRss(session.pageGet(url))
         file.parentFile?.mkdirs()
         val part = File(file.path + ".part")
@@ -164,33 +196,35 @@ object ItchCatalog {
     }
 
     fun open(context: Context, query: ItchBrowseQuery = state.value.query, force: Boolean = false, more: Boolean = false) {
-        if (!force && !more && query == state.value.query && state.value.error.isBlank() && state.value.loaded &&
-            (state.value.sections.isNotEmpty() || state.value.games.isNotEmpty()) && System.currentTimeMillis() - refreshed < 3 * 3600_000L
-        ) return
+        if (!force && !more) {
+            val kept = memory[query]
+            if (kept != null && System.currentTimeMillis() - kept.first < FRESH) {
+                cancel()
+                state.value = kept.second
+                return
+            }
+        }
         if (more && (state.value.loading || !state.value.more)) return
         cancel()
         val serial = generation.get()
         val app = context.applicationContext
         val next = if (more) state.value.page + 1 else 1
         val old = if (more) state.value.games else emptyList()
-        state.update { if (more) it.copy(loading = true, error = "") else ItchCatalogSnapshot(query = query, loading = true) }
+        val shown = state.value.takeIf { it.query == query && (it.sections.isNotEmpty() || it.games.isNotEmpty()) }
+        state.value = (shown ?: saved(app, query)).copy(loading = true, error = "")
         job = scope.launch {
             try {
                 val session = ItchSession(ItchAccount(app))
+                var got = 0
                 if (query.featured) {
-                    val sections = linkedMapOf<String, List<ItchGame>>()
+                    val sections = LinkedHashMap(state.value.sections)
                     var failure = ""
-                    val entries = listOf(
-                        "newest" to ItchBrowseQuery(sort = "newest"),
-                        "sale" to ItchBrowseQuery(price = "on-sale"),
-                        "free" to ItchBrowseQuery(price = "price-free"),
-                        "popular" to ItchBrowseQuery(),
-                    )
-                    for ((index, entry) in entries.withIndex()) {
-                        if (index > 0) delay(900)
+                    for ((index, entry) in featuredFeeds.withIndex()) {
+                        if (index > 0 && (force || !fresh(cacheFile(app, url(entry.second, 1))))) delay(900)
                         ensureActive()
                         runCatching { feed(app, session, entry.second, 1, force) }.onSuccess { rows ->
                             sections[entry.first] = rows
+                            got++
                             rows.forEach { known[it.id] = it }
                         }.onFailure { failure = it.message.orEmpty() }
                         if (generation.get() == serial) {
@@ -214,9 +248,9 @@ object ItchCatalog {
                     }
                 }
                 if (generation.get() == serial) {
-                    state.update { it.copy(loaded = !query.featured || it.sections.size == 4) }
+                    state.update { it.copy(loaded = !query.featured || got == featuredFeeds.size, loading = false) }
+                    if (state.value.loaded) memory[query] = System.currentTimeMillis() to state.value
                 }
-                refreshed = System.currentTimeMillis()
             } catch (error: Exception) {
                 if (generation.get() == serial && error !is CancellationException) {
                     state.update { it.copy(error = error.message.orEmpty()) }
