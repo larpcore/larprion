@@ -280,6 +280,9 @@ object ItchInstaller {
         } catch (e: ArchiveException) {
             // damaged, password-protected, one part of a split set, or not an archive at all
             throw StoreQueue.Hopeless("Could not open ${archive.name}: ${e.message}")
+        } catch (_: LinkageError) {
+            // the native library did not load on this phone: say so rather than close the app
+            throw StoreQueue.Hopeless("This phone cannot open ${archive.name}.")
         }
     }
 
