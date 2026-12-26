@@ -224,9 +224,12 @@ object ItchDownloads {
         update(key) { it.copy(step = ItchDownload.Step.PLANNING, message = null, speed = 0, secondsLeft = 0) }
         val session = ItchSession(ItchAccount(app))
         val resolved = ItchApi.resolve(session, game)
-        val uploads = ItchApi.uploads(session, resolved)
-        if (uploads.isEmpty()) throw StoreQueue.Hopeless("itch.io has no supported Windows download for this game.")
-        val upload = requestedUploadId?.let { id -> uploads.firstOrNull { it.id == id } } ?: uploads.first()
+        val uploads = ItchApi.uploads(session, resolved, all = true)
+        // An upload asked for by id may be any file (Force download); a resume keeps the one it began with.
+        val wanted = requestedUploadId ?: (recorded.value ?: read(app))[key]?.takeIf { !it.finished }?.uploadId
+        val upload = uploads.firstOrNull { it.id == wanted }
+            ?: uploads.firstOrNull { it.supported }
+            ?: throw StoreQueue.Hopeless("itch.io has no supported Windows download for this game.")
         val downloadUrl = ItchApi.downloadUrl(resolved, upload)
 
         val folder = folderName(resolved.title, key)
@@ -248,7 +251,8 @@ object ItchDownloads {
         put(ItchDownload(key, resolved.id, resolved.title, ItchDownload.Step.DOWNLOADING, 0L, upload.size))
         began()
 
-        val bytes = ItchInstaller.download(
+        // A fetch that is already whole (it failed while unpacking) is unpacked again, not fetched again.
+        val bytes = if (upload.size > 0 && archive.length() == upload.size) upload.size else ItchInstaller.download(
             session = session,
             url = downloadUrl,
             destination = archive,
@@ -272,25 +276,44 @@ object ItchDownloads {
 
         if (flag.get()) throw ItchCancelled()
         update(key) { it.copy(step = ItchDownload.Step.FINISHING, speed = 0, secondsLeft = 0) }
-        val exes = ItchInstaller.findExecutables(staging)
-        val chosen = ItchInstaller.pickDefaultExecutable(staging, exes, resolved.title)
-            ?: throw StoreQueue.Hopeless("This package contains no Windows executable.")
+        if (ItchInstaller.findExecutables(staging).isEmpty()) {
+            throw StoreQueue.Hopeless("This package contains no Windows executable.")
+        }
 
         SafeFiles.delete(target)
         if (!staging.renameTo(target)) throw IOException("Could not finalize the game directory")
-        val program = File(target, chosen.relativeTo(staging).path)
-        val relProgram = program.relativeTo(target).invariantSeparatorsPath
 
-        val games = GameLibrary(app)
-        if (games.games().none { it.program?.canonicalPath == program.canonicalPath }) {
-            games.add(program, resolved.title, PeHeader.read(program), ContainerChoice.Automatic, "", Store.ITCH, Store.pendingId(Store.ITCH, resolved.id))
-        }
-
-        keep(app, ItchInstall(key, resolved.id, resolved.title, target.path, upload.id, relProgram, true), key)
+        // No program yet: the person picks it, and choose() adds the game to the library.
+        keep(app, ItchInstall(key, resolved.id, resolved.title, target.path, upload.id, null, true), key)
         SafeFiles.delete(partial)
         put(ItchDownload(key, resolved.id, resolved.title, ItchDownload.Step.DONE, bytes, bytes))
         forget(app, key)
-        ItchDownloadService.tell(app, key, resolved.title, "Installed")
+        ItchDownloadService.tell(app, key, resolved.title, "Downloaded. Choose the game exe.")
+    }
+
+    /** Every `.exe` of an install, as paths inside its folder, the likeliest game first. */
+    fun executables(install: ItchInstall): List<String> {
+        val root = File(install.path)
+        val exes = ItchInstaller.findExecutables(root)
+        val likely = ItchInstaller.pickDefaultExecutable(root, exes, install.title)
+        return exes.sortedWith(compareBy<File>({ it != likely }, { it.path.lowercase() }))
+            .map { it.relativeTo(root).invariantSeparatorsPath }
+    }
+
+    /** Makes [relative] the game's program and gives the game its library card. */
+    fun choose(context: Context, key: String, relative: String, done: () -> Unit = {}) {
+        val app = context.applicationContext
+        scope.launch {
+            val install = (recorded.value ?: read(app))[key] ?: return@launch
+            val program = File(install.path, relative)
+            if (!program.isFile) return@launch
+            val games = GameLibrary(app)
+            if (games.games().none { it.program?.canonicalPath == program.canonicalPath }) {
+                games.add(program, install.title, PeHeader.read(program), ContainerChoice.Automatic, "", Store.ITCH, Store.pendingId(Store.ITCH, install.gameId))
+            }
+            keep(app, install.copy(program = relative), key)
+            android.os.Handler(android.os.Looper.getMainLooper()).post(done)
+        }
     }
 
     fun pause(key: String) {

@@ -1,6 +1,9 @@
 package com.orion.emu.itch
 
 import com.orion.emu.library.StoreQueue
+import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.libarchive.ArchiveEntry
+import me.zhanghai.android.libarchive.ArchiveException
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -14,6 +17,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
@@ -197,11 +201,88 @@ object ItchInstaller {
                     target.outputStream().use { output -> copyBounded(input, output, cancelled) }
                 }
             }
-            else -> throw StoreQueue.Hopeless("Unsupported package format: ${archive.name}")
+            else -> {
+                // Force download can bring any file, so go by what it starts with rather than by its name.
+                val head = archive.inputStream().use { input -> ByteArray(6).also { input.read(it) } }
+                    .joinToString("") { "%02x".format(it) }
+                when {
+                    head.startsWith("504b") -> extractZip(archive, destination, cancelled)
+                    head.startsWith("377abcaf271c") -> extract7z(archive, destination, cancelled)
+                    head.startsWith("1f8b") ->
+                        extractTar(GzipCompressorInputStream(BufferedInputStream(FileInputStream(archive))), destination, cancelled)
+                    head.startsWith("fd377a585a00") ->
+                        extractTar(XZCompressorInputStream(BufferedInputStream(FileInputStream(archive))), destination, cancelled)
+                    head.startsWith("4d5a") -> {
+                        val target = safePath(destination, archive.name + ".exe")
+                        archive.inputStream().use { input ->
+                            target.outputStream().use { output -> copyBounded(input, output, cancelled) }
+                        }
+                    }
+                    else -> extractOther(archive, destination, cancelled)
+                }
+            }
         }
         destination.walkTopDown().forEach {
             if (cancelled()) throw ItchCancelled()
             if (Files.isSymbolicLink(it.toPath())) throw StoreQueue.Hopeless("Game archive contains symbolic links")
+        }
+    }
+
+    /** Everything libarchive reads that the branches above do not: .rar (4 and 5), .cab, .iso, .tar.bz2 and more. */
+    private fun extractOther(archive: File, destination: File, cancelled: () -> Boolean) {
+        val unsupported = "Unsupported package format: ${archive.name}"
+        try {
+            val handle = Archive.readNew()
+            try {
+                Archive.readSupportFilterAll(handle)
+                Archive.readSupportFormatAll(handle)
+                Archive.readOpenFileName(handle, archive.path.toByteArray(), 256L * 1024)
+                val buffer = ByteBuffer.allocateDirect(256 * 1024)
+                var files = 0
+                while (true) {
+                    if (cancelled()) throw ItchCancelled()
+                    val entry = Archive.readNextHeader(handle)
+                    if (entry == 0L) break
+                    val name = ArchiveEntry.pathnameUtf8(entry)
+                        ?: ArchiveEntry.pathname(entry)?.toString(Charsets.UTF_8)
+                        ?: throw StoreQueue.Hopeless(unsupported)
+                    val relative = name.replace('\\', '/').trimEnd('/').removePrefix("./")
+                    if (relative.isEmpty() || relative == ".") continue
+                    val type = ArchiveEntry.filetype(entry)
+                    if (type == ArchiveEntry.AE_IFLNK || ArchiveEntry.hardlink(entry) != null) {
+                        throw StoreQueue.Hopeless("Game archive contains links")
+                    }
+                    val target = safePath(destination, relative)
+                    if (type == ArchiveEntry.AE_IFDIR) {
+                        target.mkdirs()
+                        continue
+                    }
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { output ->
+                        while (true) {
+                            if (cancelled()) throw ItchCancelled()
+                            buffer.clear()
+                            Archive.readData(handle, buffer)
+                            buffer.flip()
+                            if (!buffer.hasRemaining()) break
+                            if ((target.parentFile?.usableSpace ?: Long.MAX_VALUE) <= buffer.remaining() + 1024 * 1024L) {
+                                throw IOException("Not enough space for this game")
+                            }
+                            output.channel.write(buffer)
+                        }
+                    }
+                    files++
+                }
+                if (files == 0) throw StoreQueue.Hopeless(unsupported)
+            } finally {
+                Archive.readFree(handle)
+            }
+        } catch (e: ArchiveException) {
+            // damaged, password-protected, one part of a split set, or not an archive at all
+            throw StoreQueue.Hopeless("Could not open ${archive.name}: ${e.message}")
+        } catch (_: LinkageError) {
+            // the native library did not load on this phone: say so rather than close the app
+            throw StoreQueue.Hopeless("This phone cannot open ${archive.name}.")
         }
     }
 
@@ -311,17 +392,11 @@ object ItchInstaller {
         }
     }
 
-    /** Finds all candidate Windows `.exe` files inside [root], excluding uninstallers/redistributables. */
+    /** Finds every Windows `.exe` file inside [root]; the person picks which one is the game. */
     fun findExecutables(root: File): List<File> =
         root.walkTopDown()
             .onEnter { !Files.isSymbolicLink(it.toPath()) }
-            .filter {
-                it.isFile &&
-                    it.extension.equals("exe", ignoreCase = true) &&
-                    !Regex("^(unins|uninstall|crashreport|vc_redist|vcredist)", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(it.name)
-            }
-            .take(512)
+            .filter { it.isFile && it.extension.equals("exe", ignoreCase = true) }
             .toList()
 
     /** Picks the most likely main game executable from [executables] relative to [root]. */
@@ -333,7 +408,8 @@ object ItchInstaller {
             val name = exe.nameWithoutExtension.lowercase()
             val depth = rel.count { it == '/' }
             val penalty = when {
-                name.contains("launcher") || name.contains("config") || name.contains("setup") || name.contains("unitycrashhandler") -> 20
+                name.contains("launcher") || name.contains("config") || name.contains("setup") || name.contains("unitycrashhandler") ||
+                    name.startsWith("unins") || name.startsWith("crashreport") || name.startsWith("vc_redist") || name.startsWith("vcredist") -> 20
                 else -> 0
             }
             val tokenMatch = if (titleTokens.any { it in name }) -5 else 0

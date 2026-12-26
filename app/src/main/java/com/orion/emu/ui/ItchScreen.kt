@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,9 +80,12 @@ import com.orion.emu.itch.ItchDownloads
 import com.orion.emu.itch.ItchGame
 import com.orion.emu.itch.ItchInstall
 import com.orion.emu.itch.ItchPage
+import com.orion.emu.itch.ItchUpload
 import com.orion.emu.library.LibraryShow
 import com.orion.emu.library.StorageVolumes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -123,6 +127,14 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
     )
     val wide = Modifier.widthIn(max = 620.dp)
     val account = itch.account
+
+    // a download that just finished waits for its game exe: ask for it
+    val waiting = installs.values.firstOrNull { it.finished && it.program == null }
+    LaunchedEffect(waiting?.key, itch.games) {
+        if (waiting != null && selectedCatalogGame == null) {
+            selectedCatalogGame = itch.games?.firstOrNull { it.key == waiting.key } ?: ItchCatalog.selected(context, waiting.gameId)
+        }
+    }
 
     BackHandler(itch.browsing) {
         itch.browsing = false
@@ -592,8 +604,9 @@ private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onCli
     val shape = RoundedCornerShape(20.dp)
     val context = LocalContext.current
     val details by produceState(ItchDetails.known(game.id), game.id) {
+        if (value == null) value = ItchDetails.cached(context, game)
         if (value == null) {
-            kotlinx.coroutines.delay(600L)
+            kotlinx.coroutines.delay(150L) // a card only flung past asks for nothing
             value = ItchDetails.get(context, game)
         }
     }
@@ -749,6 +762,22 @@ internal fun ItchGameDialog(
     var placing by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var forced by remember(game.id) { mutableStateOf<List<ItchUpload>?>(null) }
+    var forceNote by remember(game.id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    fun force() {
+        forceNote = "Reading…"
+        scope.launch {
+            try {
+                val files = itch.allFiles(game)
+                forceNote = if (files.isEmpty()) "itch.io offers no file of this game that can be downloaded here." else null
+                forced = files.takeIf { it.isNotEmpty() }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                forceNote = e.message ?: "itch.io did not answer"
+            }
+        }
+    }
 
     val card = install?.takeIf { it.finished }?.let { done ->
         val folder = File(done.path).canonicalPath + File.separator
@@ -779,14 +808,25 @@ internal fun ItchGameDialog(
                     )
                 }
             }
+            forceNote?.let { Text(it, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(12.dp))
+            val failed = download?.step == ItchDownload.Step.FAILED
+            // nothing was fetched because there is no Windows package: Force download is the way on, not another try
+            val nonePackaged = failed && install == null && itch.account != null &&
+                (game.id in itch.unanswered || download?.message?.contains("no supported Windows") == true)
             ButtonRow {
-                if (running) GlassButton("Pause") { ItchDownloads.pause(key) }
-                else AccentButton(if (install != null) "Resume" else "Try again", icon = Icons.Download) {
-                    ItchDownloads.clear(key)
-                    ItchDownloads.start(context, game, chosenUpload?.id)
-                }
                 GlassButton("Close", onClick = close)
+                if (running) GlassButton("Pause") { ItchDownloads.pause(key) }
+                else if (nonePackaged) AccentButton("Force download", icon = Icons.Download) { force() }
+                else AccentButton(if (failed) "Try again" else "Resume", icon = Icons.Download) {
+                    ItchDownloads.clear(key)
+                    // a fetch already begun keeps its own file, which may be one Force download picked
+                    ItchDownloads.start(context, game, if (install != null) null else chosenUpload?.id)
+                }
+            }
+            if (failed && !nonePackaged && itch.account != null) {
+                Spacer(Modifier.height(4.dp))
+                SettingRow("Choose another file", icon = Icons.Package, onClick = { force() })
             }
             if (!running && install != null) {
                 Spacer(Modifier.height(4.dp))
@@ -794,6 +834,20 @@ internal fun ItchGameDialog(
             }
         } else if (install?.finished == true) {
             Text("Installed", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium)
+            if (install.program == null) {
+                val exes by produceState<List<String>?>(null, install.path) {
+                    value = withContext(Dispatchers.IO) { ItchDownloads.executables(install) }
+                }
+                var picking by remember(install.path) { mutableStateOf(true) }
+                SettingRow("Choose game exe", detail = "The game is added to the library once you pick one.", icon = Icons.Play, onClick = { picking = true })
+                val list = exes
+                if (picking && list != null) {
+                    ChoiceDialog("Choose game exe", list.map { it to it }, null, { picking = false }) { picked ->
+                        picking = false
+                        ItchDownloads.choose(context, key, picked) { model.refresh() }
+                    }
+                }
+            }
             if (card != null) {
                 SettingRow("Open in the library", icon = Icons.Play, onClick = {
                     close()
@@ -831,12 +885,19 @@ internal fun ItchGameDialog(
                 SettingRow("Package", value = chosenUpload.name, icon = Icons.Package, trailing = {})
             }
             SettingRow("Install to", value = itchPlaceName(context, base), icon = Icons.Folder, onClick = { placing = true })
+            // no Windows package to offer: Force download takes Install's place
+            val nonePackaged = game.id in itch.unanswered && itch.account != null && missing == null
+            forceNote?.let { Text(it, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(10.dp))
             ButtonRow {
                 GlassButton("Cancel", onClick = close)
-                AccentButton("Install", icon = Icons.Download, enabled = missing == null && itch.account != null) {
-                    ItchDownloads.clear(key)
-                    ItchDownloads.start(context, game, chosenUpload?.id)
+                if (nonePackaged) {
+                    AccentButton("Force download", icon = Icons.Download) { force() }
+                } else {
+                    AccentButton("Install", icon = Icons.Download, enabled = missing == null && itch.account != null) {
+                        ItchDownloads.clear(key)
+                        ItchDownloads.start(context, game, chosenUpload?.id)
+                    }
                 }
             }
         }
@@ -851,6 +912,19 @@ internal fun ItchGameDialog(
         ) { picked ->
             chosenUploadId = picked
             pickingPackage = false
+        }
+    }
+
+    forced?.let { files ->
+        ChoiceDialog(
+            "Force download",
+            files.map { it.id to "${it.name}${if (it.size > 0) " (${ItchDownloads.size(it.size)})" else ""}" },
+            null,
+            { forced = null },
+        ) { picked ->
+            forced = null
+            ItchDownloads.clear(key)
+            ItchDownloads.start(context, game, picked)
         }
     }
 

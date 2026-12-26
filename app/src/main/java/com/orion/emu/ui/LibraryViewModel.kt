@@ -952,12 +952,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             com.orion.emu.epic.EpicDownloads.restore(getApplication())
             com.orion.emu.gog.GogDownloads.restore(getApplication())
+            com.orion.emu.itch.ItchDownloads.restore(getApplication())
         }
         resumeDownloads()
         viewModelScope.launch { SteamDownloads.installs.drop(1).collect { refresh() } }
         // a game that finished installing leaves the not-installed games and takes its place among the others, with the same id
         viewModelScope.launch { com.orion.emu.epic.EpicDownloads.installs(getApplication()).drop(1).collect { refresh() } }
         viewModelScope.launch { com.orion.emu.gog.GogDownloads.installs(getApplication()).drop(1).collect { refresh() } }
+        viewModelScope.launch { com.orion.emu.itch.ItchDownloads.installs(getApplication()).drop(1).collect { refresh() } }
         loadSizes()
         refreshStores(force = true)
         lookForStoreUpdates()

@@ -3,9 +3,8 @@ package com.orion.emu.itch
 import android.content.Context
 import android.text.Html
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,26 +19,31 @@ data class ItchPage(
     val info: List<Pair<String, String>>,
 )
 
-/** What a game's own itch.io page says about it. Kept for a day; pages are asked for one at a time. */
+/** What a game's own itch.io page says about it. Kept for a day; only a few pages are asked for at once. */
 object ItchDetails {
     private val memory = ConcurrentHashMap<String, ItchPage>()
-    private val turn = Mutex()
+    // a few pages at once, so a screen of cards fills together without flooding itch.io
+    private val turn = Semaphore(4)
     private const val DAY = 24 * 3600_000L
 
     fun known(id: String): ItchPage? = memory[id]
+
+    private fun file(context: Context, game: ItchGame) = File(context.cacheDir, "itch-page/${game.key}.json")
+
+    /** What is already on the phone, without asking itch.io. */
+    suspend fun cached(context: Context, game: ItchGame): ItchPage? = withContext(Dispatchers.IO) {
+        memory[game.id] ?: file(context, game).takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < DAY }
+            ?.let { read(it) }?.also { memory[game.id] = it }
+    }
 
     /** Drops the pages held in memory; the files are removed by Clear cache. */
     fun forget() = memory.clear()
 
     suspend fun get(context: Context, game: ItchGame): ItchPage? = withContext(Dispatchers.IO) {
-        memory[game.id]?.let { return@withContext it }
-        val file = File(context.cacheDir, "itch-page/${game.key}.json")
-        if (file.isFile && System.currentTimeMillis() - file.lastModified() < DAY) {
-            read(file)?.let { memory[game.id] = it; return@withContext it }
-        }
-        turn.withLock {
+        cached(context, game)?.let { return@withContext it }
+        val file = file(context, game)
+        turn.withPermit {
             memory[game.id] ?: run {
-                delay(500)
                 val url = if (game.id.startsWith("https://")) game.id else "https://${game.id}"
                 val got = runCatching {
                     parse(ItchSession(ItchAccount(context.applicationContext)).pageGet(url))
