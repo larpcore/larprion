@@ -90,9 +90,14 @@ object ItchCatalog {
     }
 
     fun parseRss(xml: String): List<ItchGame> {
+        require(!xml.contains("<!DOCTYPE", ignoreCase = true) && !xml.contains("<!ENTITY", ignoreCase = true)) {
+            "itch.io returned an unexpected XML document"
+        }
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { isExpandEntityReferences = false }
         }
         val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
         val channels = doc.getElementsByTagName("channel")
