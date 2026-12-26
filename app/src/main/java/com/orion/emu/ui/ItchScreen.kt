@@ -73,10 +73,12 @@ import com.orion.emu.i18n.Text
 import com.orion.emu.itch.ItchApi
 import com.orion.emu.itch.ItchBrowseQuery
 import com.orion.emu.itch.ItchCatalog
+import com.orion.emu.itch.ItchDetails
 import com.orion.emu.itch.ItchDownload
 import com.orion.emu.itch.ItchDownloads
 import com.orion.emu.itch.ItchGame
 import com.orion.emu.itch.ItchInstall
+import com.orion.emu.itch.ItchPage
 import com.orion.emu.library.LibraryShow
 import com.orion.emu.library.StorageVolumes
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +110,7 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
 
     var leaving by remember { mutableStateOf(false) }
     var selectedCatalogGame by remember { mutableStateOf<ItchGame?>(null) }
+    var opened by remember { mutableStateOf<ItchGame?>(null) }
 
     val screen = LocalScreenful.current
     val safe = WindowInsets.safeDrawing.asPaddingValues()
@@ -126,24 +129,38 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
         ItchCatalog.cancel()
     }
 
+    BackHandler(opened != null) { opened = null }
+
     AnimatedContent(
-        targetState = itch.browsing,
+        targetState = if (opened != null) 2 else if (itch.browsing) 1 else 0,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val way = if (targetState) 1 else -1
+            val way = if (targetState > initialState) 1 else -1
             (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { way * it / 10 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
                 (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -way * it / 18 } + fadeOut(tween(160)))
         },
         label = "itch",
-    ) { browsingNow ->
-        if (browsingNow) {
+    ) { level ->
+        val shown = remember { opened }
+        if (level == 2 && shown != null) {
+            ItchDetailsPage(
+                page = page,
+                game = shown,
+                onBack = { opened = null },
+                onInstall = { selectedCatalogGame = shown },
+                onFilter = {
+                    ItchCatalog.open(context, it)
+                    opened = null
+                },
+            )
+        } else if (level == 1) {
             ItchBrowseSheet(
                 page = page,
                 onBack = {
                     itch.browsing = false
                     ItchCatalog.cancel()
                 },
-                onPick = { selectedCatalogGame = it },
+                onPick = { opened = it },
             )
         } else {
             PinnedPage(page, scrolled = { false }, header = {
@@ -372,7 +389,7 @@ private fun ItchBrowseSheet(
     fun useTag(tag: String) {
         val agreed = context.getSharedPreferences("itch", 0).getBoolean("adult_ok", false)
         if (tag in ItchCatalog.adultTags && !agreed) asking = tag
-        else show(ItchCatalog.state.value.query.copy(tag = tag))
+        else show(ItchCatalog.state.value.query.copy(search = "", tag = tag))
     }
 
     val pick: (ItchGame) -> Unit = { game ->
@@ -412,7 +429,21 @@ private fun ItchBrowseSheet(
             ) {
                 item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassField(value = search, onChange = { search = it }, hint = "Search itch.io", icon = Icons.Find)
+                        GlassField(value = search, onChange = { search = it }, hint = "Search games, categories, tags", icon = Icons.Find)
+                        val typed = ItchCatalog.slug(search)
+                        if (typed.length >= 2) {
+                            val hits = ItchCatalog.genres.filter { typed in it }.map { true to it } +
+                                ItchCatalog.tags.filter { typed in it && it !in ItchCatalog.genres }.map { false to it } +
+                                ItchCatalog.adultTags.filter { typed in it }.map { false to it }
+                            if (hits.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(hits.take(12)) { (genre, name) ->
+                                    GlassButton((if (genre) "Category: " else "Tag: ") + itchLabel(name), icon = Icons.Find) {
+                                        search = ""
+                                        if (genre) ItchCatalog.open(context, ItchBrowseQuery(genre = name)) else useTag(name)
+                                    }
+                                }
+                            }
+                        }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -553,6 +584,13 @@ private fun ItchBrowseSheet(
 @Composable
 private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
+    val context = LocalContext.current
+    val details by produceState(ItchDetails.known(game.id), game.id) {
+        if (value == null) {
+            kotlinx.coroutines.delay(600L)
+            value = ItchDetails.get(context, game)
+        }
+    }
     Column(modifier.pressable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(616f / 353f).shadow(14.dp, shape).clip(shape)
@@ -570,6 +608,89 @@ private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onCli
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
         )
+        Text(
+            details?.let { (it.genres + it.tags).distinct().take(3).joinToString(" · ") }.orEmpty().ifBlank { " " },
+            color = InkFaint,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A game's own page: art, install, categories, screenshots, what it is about. */
+@Composable
+private fun ItchDetailsPage(
+    page: PaddingValues,
+    game: ItchGame,
+    onBack: () -> Unit,
+    onInstall: () -> Unit,
+    onFilter: (ItchBrowseQuery) -> Unit,
+) {
+    val context = LocalContext.current
+    var loading by remember(game.id) { mutableStateOf(true) }
+    val details by produceState<ItchPage?>(ItchDetails.known(game.id), game.id) {
+        value = ItchDetails.get(context, game)
+        loading = false
+    }
+    val url = if (game.id.startsWith("https://")) game.id else "https://${game.id}"
+    val blocked = details?.let { !ItchCatalog.allowed((it.tags + it.about).joinToString(" ")) } == true
+
+    PinnedPage(page, scrolled = { false }, header = {
+        ScreenTitle(game.title, onBack = onBack, mark = Icons.Itch)
+    }) { inner ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = inner, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (blocked) {
+                item { Text("This game is not available in Orion.", color = InkSoft) }
+                return@LazyColumn
+            }
+            item { StoreBanner(null, listOfNotNull(game.image.takeIf { it.isNotBlank() }), game.title) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (game.free) "Free" else game.price.ifBlank { "itch.io" },
+                        color = if (game.free) Amber else Ink,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    AccentButton("Install", Modifier.fillMaxWidth(), icon = Icons.Download, onClick = onInstall)
+                    GlassButton(if (game.free) "Open on itch.io" else "Buy on itch.io", Modifier.fillMaxWidth(), icon = Icons.Link) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    }
+                }
+            }
+            details?.let { found ->
+                val chips = found.genres.map { true to it } + found.tags.map { false to it }
+                if (chips.isNotEmpty()) item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(chips) { (genre, name) ->
+                            GlassButton(name) {
+                                val slug = ItchCatalog.slug(name)
+                                onFilter(if (genre && slug in ItchCatalog.genres) ItchBrowseQuery(genre = slug) else ItchBrowseQuery(tag = slug))
+                            }
+                        }
+                    }
+                }
+                if (found.screenshots.isNotEmpty()) item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(found.screenshots) { shot ->
+                            WebArt(listOf(shot), game.title, Modifier.width(260.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
+                        }
+                    }
+                }
+            }
+            item {
+                val about = details?.about.orEmpty().ifBlank { game.description }
+                if (about.isNotBlank()) Text(about, color = InkSoft, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (loading) item { CircularProgressIndicator(Modifier.size(24.dp), color = Amber, strokeWidth = 2.dp) }
+            details?.info?.takeIf { it.isNotEmpty() }?.let { info ->
+                item {
+                    SettingsGroup("Details") {
+                        info.forEach { (name, value) -> SettingRow(name, detail = value) }
+                    }
+                }
+            }
+        }
     }
 }
 

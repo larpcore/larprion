@@ -82,6 +82,8 @@ object ItchCatalog {
 
     fun game(id: String): ItchGame? = known[id]
 
+    fun slug(text: String): String = text.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+
     fun rememberGame(context: Context, game: ItchGame) {
         known[game.id] = game
         val file = File(context.applicationContext.filesDir, "itch-selected/${game.key}.json")
@@ -254,11 +256,15 @@ object ItchCatalog {
                     var exhausted = false
                     val rows = if (query.search.isBlank()) {
                         feed(app, session, query, next, force).also { exhausted = it.isEmpty() }
-                    } else if (!filtered) {
-                        check(session.signedIn()) { "Sign in to itch.io, or pick a filter to search inside it" }
-                        ItchApi.search(session, query.search, next)
-                            .filter { allowed(it.title + " " + it.description) }
-                            .also { exhausted = it.isEmpty() }
+                    } else if (!filtered && (session.signedIn() || slug(query.search) in genres + tags + adultTags)) {
+                        val name = slug(query.search)
+                        val named = when (name) {
+                            in genres -> feed(app, session, ItchBrowseQuery(genre = name), next, force)
+                            in tags, in adultTags -> feed(app, session, ItchBrowseQuery(tag = name), next, force)
+                            else -> emptyList()
+                        }
+                        val titled = if (session.signedIn()) ItchApi.search(session, query.search, next) else emptyList()
+                        (titled.filter { allowed(it.title + " " + it.description) } + named).also { exhausted = it.isEmpty() }
                     } else {
                         // itch.io cannot search inside a filter, so read its pages and match them here
                         val found = mutableListOf<ItchGame>()
