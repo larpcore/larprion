@@ -28,6 +28,9 @@ object ItchDetails {
 
     fun known(id: String): ItchPage? = memory[id]
 
+    /** Drops the pages held in memory; the files are removed by Clear cache. */
+    fun forget() = memory.clear()
+
     suspend fun get(context: Context, game: ItchGame): ItchPage? = withContext(Dispatchers.IO) {
         memory[game.id]?.let { return@withContext it }
         val file = File(context.cacheDir, "itch-page/${game.key}.json")

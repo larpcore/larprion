@@ -82,6 +82,9 @@ object ItchCatalog {
 
     fun game(id: String): ItchGame? = known[id]
 
+    /** Drops the browse results held in memory; the files are removed by Clear cache. */
+    fun forget() = memory.clear()
+
     fun slug(text: String): String = text.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
 
     fun rememberGame(context: Context, game: ItchGame) {

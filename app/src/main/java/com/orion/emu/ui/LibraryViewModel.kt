@@ -1233,7 +1233,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         if (file.deleteRecursively()) bytes += size
                     }
                     // only these: other folders in the cache hold work in progress
-                    listOf("epic-art", "gog-art", "steam-art").forEach { drop(java.io.File(app.cacheDir, it)) }
+                    listOf("epic-art", "gog-art", "steam-art", "itch-page", "itch-catalog").forEach { drop(java.io.File(app.cacheDir, it)) }
                     away.mapNotNull { it.info.steamId }.forEach { drop(java.io.File(app.cacheDir, "about-$it.json")) }
                     away.forEach { bytes += library.forgetFetched(it.id) }
                     val images = coil.Coil.imageLoader(app)
@@ -1244,6 +1244,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
             }.getOrNull()
             forgetStoreAbout()
+            com.orion.emu.itch.ItchDetails.forget()
+            com.orion.emu.itch.ItchCatalog.forget()
             away.forEach {
                 tried.remove(it.id)
                 sizeAsked.remove(it.id)
