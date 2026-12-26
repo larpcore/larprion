@@ -56,6 +56,13 @@ object ItchCatalog {
     private const val FRESH = 3 * 3600_000L
     private val memory = ConcurrentHashMap<ItchBrowseQuery, Pair<Long, ItchCatalogSnapshot>>()
 
+    private val barred = Regex("\\b(loli|lolis|lolicon|shota|shotas|shotacon|underage)\\b", RegexOption.IGNORE_CASE)
+
+    /** Nothing that sexualizes children is listed or searchable. */
+    fun allowed(text: String): Boolean = !barred.containsMatchIn(text.replace('-', ' '))
+
+    val adultTags = listOf("adult", "nsfw", "erotic", "eroge", "hentai", "porn", "yaoi", "yuri", "futanari", "bdsm", "harem")
+
     val sorts = listOf("popular", "newest", "top-rated", "top-sellers", "new-and-popular")
     val prices = listOf("any", "price-free", "on-sale", "store")
     val genres = listOf(
@@ -63,7 +70,15 @@ object ItchCatalog {
         "platformer", "puzzle", "racing", "rhythm", "role-playing", "shooter", "simulation",
         "sports", "strategy", "survival", "visual-novel", "other",
     )
-    val tags = listOf("2d", "3d", "anime", "horror", "multiplayer", "pixel-art", "retro", "roguelike", "singleplayer", "story-rich")
+    val tags = (
+        "2d,3d,anime,arcade,atmospheric,boyfriend,casual,character-customization,comedy,creepy,cute,cyberpunk,dark," +
+            "dating-sim,dungeon-crawler,exploration,fantasy,female-protagonist,first-person,fnaf,fps,furry,gay,gore," +
+            "gxg,bxb,horror,idle,incremental,indie,isometric,jrpg,kawaii,lgbt,local-multiplayer,low-poly," +
+            "male-protagonist,management,medieval,metroidvania,mystery,narrative,open-world,otome,pixel-art," +
+            "point-and-click,post-apocalyptic,psx,psychological-horror,relaxing,renpy,retro,roguelike,roguelite," +
+            "romance,rpgmaker,sandbox,sci-fi,short,singleplayer,multiplayer,space,stealth,story-rich,survival-horror," +
+            "third-person,tower-defense,turn-based,unity,unreal-engine,godot,zombies"
+        ).split(",").sorted()
 
     fun game(id: String): ItchGame? = known[id]
 
@@ -119,7 +134,7 @@ object ItchCatalog {
             val id = runCatching { ItchApi.gameUrl(link) }.getOrNull() ?: continue
             val rawTitle = item.textOf("title")
             val title = item.textOf("plainTitle").ifBlank { rawTitle.substringBefore(" [") }.trim()
-            if (title.isBlank()) continue
+            if (title.isBlank() || !allowed(title + " " + item.textOf("description"))) continue
             val price = item.textOf("price")
             val free = price in listOf("$0.00", "0.00", "Free", "free") || "[Free]" in rawTitle
             val descHtml = item.textOf("description")
@@ -161,6 +176,8 @@ object ItchCatalog {
         "sale" to ItchBrowseQuery(price = "on-sale"),
         "free" to ItchBrowseQuery(price = "price-free"),
         "popular" to ItchBrowseQuery(),
+        "rated" to ItchBrowseQuery(sort = "top-rated"),
+        "sellers" to ItchBrowseQuery(sort = "top-sellers"),
     )
 
     /** What is already on disk, however old, so the page is never blank while it reloads. */
@@ -232,19 +249,38 @@ object ItchCatalog {
                         }
                     }
                 } else {
+                    val filtered = query.price != "any" || query.genre.isNotBlank() || query.tag.isNotBlank() || query.sort != "popular"
+                    var last = next
+                    var exhausted = false
                     val rows = if (query.search.isBlank()) {
-                        feed(app, session, query, next, force)
+                        feed(app, session, query, next, force).also { exhausted = it.isEmpty() }
+                    } else if (!filtered) {
+                        check(session.signedIn()) { "Sign in to itch.io, or pick a filter to search inside it" }
+                        ItchApi.search(session, query.search, next)
+                            .filter { allowed(it.title + " " + it.description) }
+                            .also { exhausted = it.isEmpty() }
                     } else {
-                        check(session.signedIn()) { "Sign in to itch.io with your API key to search" }
-                        ItchApi.search(session, query.search, next).filter { game ->
-                            query.price != "price-free" || game.free
+                        // itch.io cannot search inside a filter, so read its pages and match them here
+                        val found = mutableListOf<ItchGame>()
+                        val words = query.search.lowercase().split(" ").filter { it.isNotBlank() }
+                        for (n in next until next + 4) {
+                            if (n > next) delay(900)
+                            ensureActive()
+                            val batch = feed(app, session, query.copy(search = ""), n, force)
+                            last = n
+                            if (batch.isEmpty()) {
+                                exhausted = true
+                                break
+                            }
+                            found += batch.filter { g -> words.all { (g.title + " " + g.description).lowercase().contains(it) } }
                         }
+                        found
                     }
                     ensureActive()
                     rows.forEach { known[it.id] = it }
                     val games = (old + rows).distinctBy { it.id }
                     if (generation.get() == serial) {
-                        state.update { it.copy(games = games, page = next, more = rows.isNotEmpty() && games.size > old.size) }
+                        state.update { it.copy(games = games, page = last, more = !exhausted) }
                     }
                 }
                 if (generation.get() == serial) {

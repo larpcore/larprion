@@ -3,6 +3,18 @@ package com.orion.emu.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +41,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -115,8 +126,17 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
         ItchCatalog.cancel()
     }
 
-    Box(Modifier.fillMaxSize()) {
-        if (itch.browsing) {
+    AnimatedContent(
+        targetState = itch.browsing,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val way = if (targetState) 1 else -1
+            (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { way * it / 10 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
+                (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -way * it / 18 } + fadeOut(tween(160)))
+        },
+        label = "itch",
+    ) { browsingNow ->
+        if (browsingNow) {
             ItchBrowseSheet(
                 page = page,
                 onBack = {
@@ -295,6 +315,15 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
 
 private val itchScroll = mutableMapOf<ItchBrowseQuery, LazyGridState>()
 
+private val itchSections = listOf(
+    Triple("free", "Free Windows games", ItchBrowseQuery(price = "price-free")),
+    Triple("popular", "Popular", ItchBrowseQuery(feedOnly = true)),
+    Triple("newest", "Newest", ItchBrowseQuery(sort = "newest")),
+    Triple("sale", "On sale", ItchBrowseQuery(price = "on-sale")),
+    Triple("rated", "Top rated", ItchBrowseQuery(sort = "top-rated")),
+    Triple("sellers", "Top sellers", ItchBrowseQuery(sort = "top-sellers")),
+)
+
 private fun itchLabel(slug: String) = slug.replace('-', ' ').replaceFirstChar { it.uppercase() }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -310,6 +339,8 @@ private fun ItchBrowseSheet(
     var search by remember { mutableStateOf(query.search) }
     var picking by remember { mutableStateOf<String?>(null) }
     var pulled by remember { mutableStateOf(false) }
+    var arrived by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<String?>(null) }
     val grid = remember(query) { itchScroll.getOrPut(query) { LazyGridState() } }
     val pull = rememberPullToRefreshState()
 
@@ -319,32 +350,38 @@ private fun ItchBrowseSheet(
     LaunchedEffect(snapshot.loading) {
         if (!snapshot.loading) pulled = false
     }
+    LaunchedEffect(snapshot.sections.isNotEmpty() || snapshot.games.isNotEmpty()) {
+        if (snapshot.sections.isNotEmpty() || snapshot.games.isNotEmpty()) {
+            kotlinx.coroutines.delay(600L)
+            arrived = true
+        }
+    }
     LaunchedEffect(search) {
         val trimmed = search.trim()
-        if (trimmed != ItchCatalog.state.value.query.search) {
-            if (trimmed.isNotEmpty()) {
-                kotlinx.coroutines.delay(350L)
-                ItchCatalog.open(context, ItchBrowseQuery(search = trimmed, feedOnly = true))
-            } else {
-                ItchCatalog.open(context, ItchBrowseQuery())
-            }
+        val now = ItchCatalog.state.value.query
+        if (trimmed != now.search) {
+            if (trimmed.isNotEmpty()) kotlinx.coroutines.delay(500L)
+            ItchCatalog.open(context, now.copy(search = trimmed, feedOnly = trimmed.isNotEmpty()))
         }
     }
 
     fun show(next: ItchBrowseQuery) {
-        search = ""
-        ItchCatalog.open(context, next)
+        ItchCatalog.open(context, next.copy(search = search.trim(), feedOnly = next.feedOnly || search.isNotBlank()))
+    }
+
+    fun useTag(tag: String) {
+        val agreed = context.getSharedPreferences("itch", 0).getBoolean("adult_ok", false)
+        if (tag in ItchCatalog.adultTags && !agreed) asking = tag
+        else show(ItchCatalog.state.value.query.copy(tag = tag))
     }
 
     val pick: (ItchGame) -> Unit = { game ->
         ItchCatalog.rememberGame(context, game)
         onPick(game)
     }
-    val base = query.copy(search = "", feedOnly = false)
     val sorts = ItchCatalog.sorts.map { it to itchLabel(it) }
     val prices = listOf("any" to "Any price", "price-free" to "Free", "on-sale" to "On sale", "store" to "Paid")
     val genres = listOf("" to "All categories") + ItchCatalog.genres.map { it to itchLabel(it) }
-    val tags = listOf("" to "Any tag") + ItchCatalog.tags.map { it to itchLabel(it) }
 
     PinnedPage(page, scrolled = { false }, header = {
         ScreenTitle("Browse itch.io", onBack = onBack, mark = Icons.Itch)
@@ -366,36 +403,44 @@ private fun ItchBrowseSheet(
             },
         ) {
             LazyVerticalGrid(
-                GridCells.Adaptive(100.dp),
+                GridCells.Adaptive(150.dp),
                 Modifier.fillMaxSize(),
                 state = grid,
                 contentPadding = inner,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassField(
-                            value = search,
-                            onChange = { search = it },
-                            hint = "Search itch.io (requires sign-in)",
-                            icon = Icons.Find,
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassField(value = search, onChange = { search = it }, hint = "Search itch.io", icon = Icons.Find)
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             item {
-                                if (query.featured) AccentButton("Discover") { show(ItchBrowseQuery()) }
-                                else GlassButton("Discover") { show(ItchBrowseQuery()) }
+                                GlassButton("Discover", tint = if (query.featured) Amber else Ink) {
+                                    search = ""
+                                    ItchCatalog.open(context, ItchBrowseQuery())
+                                }
                             }
-                            item { GlassButton(sorts.first { it.first == query.sort }.second) { picking = "sort" } }
-                            item { GlassButton(prices.first { it.first == query.price }.second) { picking = "price" } }
-                            item { GlassButton(genres.first { it.first == query.genre }.second) { picking = "genre" } }
-                            item { GlassButton(tags.firstOrNull { it.first == query.tag }?.second ?: query.tag) { picking = "tag" } }
+                            item {
+                                GlassButton(sorts.first { it.first == query.sort }.second, tint = if (query.sort != "popular") Amber else Ink) { picking = "sort" }
+                            }
+                            item {
+                                GlassButton(prices.first { it.first == query.price }.second, tint = if (query.price != "any") Amber else Ink) { picking = "price" }
+                            }
+                            item {
+                                GlassButton(genres.first { it.first == query.genre }.second, tint = if (query.genre.isNotBlank()) Amber else Ink) { picking = "genre" }
+                            }
+                            item {
+                                GlassButton(if (query.tag.isBlank()) "Any tag" else itchLabel(query.tag), tint = if (query.tag.isNotBlank()) Amber else Ink) { picking = "tag" }
+                            }
                         }
                     }
                 }
 
                 if (snapshot.error.isNotBlank()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
                         SettingsGroup(null) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(snapshot.error, color = Danger, style = MaterialTheme.typography.bodyMedium)
@@ -405,45 +450,46 @@ private fun ItchBrowseSheet(
                     }
                 }
 
-                if (snapshot.loading && snapshot.sections.isEmpty() && snapshot.games.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                            CircularProgressIndicator(color = Amber)
-                        }
-                    }
-                }
-
                 if (query.featured) {
-                    listOf(
-                        "free" to "Free Windows games",
-                        "popular" to "Popular",
-                        "newest" to "Newest",
-                        "sale" to "On sale",
-                    ).forEach { (key, title) ->
-                        val list = snapshot.sections[key].orEmpty().take(9)
+                    itchSections.forEach { (key, title, all) ->
+                        val list = snapshot.sections[key].orEmpty()
                         if (list.isNotEmpty()) {
-                            item(key = "title-$key", span = { GridItemSpan(maxLineSpan) }) {
-                                Text(title, color = Ink, style = MaterialTheme.typography.titleMedium)
-                            }
-                            items(list, key = { "$key-${it.id}" }) { game ->
-                                ItchCatalogCard(game) { pick(game) }
+                            item(key = "section-$key", span = { GridItemSpan(maxLineSpan) }) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(title, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleMedium)
+                                        GlassButton("See all") { show(all) }
+                                    }
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        itemsIndexed(list, key = { _, game -> game.id }) { index, game ->
+                                            ItchCatalogCard(game, Modifier.width(156.dp).arrive(!arrived, index)) { pick(game) }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 } else {
-                    items(snapshot.games, key = { it.id }) { game ->
-                        ItchCatalogCard(game) { pick(game) }
+                    gridItemsIndexed(snapshot.games, key = { _, game -> game.id }) { index, game ->
+                        ItchCatalogCard(game, Modifier.animateItem().arrive(!arrived, index)) { pick(game) }
                     }
-                    if (snapshot.more && snapshot.games.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            GlassButton(
-                                if (snapshot.loading) "Loading…" else "Load more",
-                                Modifier.fillMaxWidth(),
-                                enabled = !snapshot.loading,
-                            ) {
-                                ItchCatalog.open(context, query, more = true)
-                            }
+                }
+
+                if (snapshot.loading) {
+                    item(key = "busy", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                            CircularProgressIndicator(color = Amber)
                         }
+                    }
+                } else if (!query.featured && snapshot.error.isBlank() && snapshot.more) {
+                    item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+                        // a plain list reads on by itself; a filtered search waits to be asked
+                        if (query.search.isBlank()) LaunchedEffect(snapshot.page) { ItchCatalog.open(context, query, more = true) }
+                        else GlassButton("Search further", Modifier.fillMaxWidth()) { ItchCatalog.open(context, query, more = true) }
+                    }
+                } else if (!query.featured && snapshot.error.isBlank() && snapshot.games.isEmpty()) {
+                    item(key = "none", span = { GridItemSpan(maxLineSpan) }) {
+                        Text("Nothing matches", color = InkSoft, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -451,49 +497,71 @@ private fun ItchBrowseSheet(
     }
 
     picking?.let { kind ->
-        val (title, options, current) = when (kind) {
-            "sort" -> Triple("Sort by", sorts, query.sort)
-            "price" -> Triple("Price", prices, query.price)
-            "genre" -> Triple("Category", genres, query.genre)
-            else -> Triple("Tag", tags, query.tag)
+        if (kind == "tag") {
+            var typed by remember { mutableStateOf("") }
+            val slug = typed.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            val listed = (ItchCatalog.adultTags.map { it to "${itchLabel(it)} (18+)" } + ItchCatalog.tags.map { it to itchLabel(it) })
+                .filter { slug in it.first }
+            val choose: (String) -> Unit = {
+                picking = null
+                useTag(it)
+            }
+            GlassDialog("Tag", { picking = null }) {
+                GlassField(value = typed, onChange = { typed = it }, hint = "Find or type any itch.io tag", icon = Icons.Find)
+                Spacer(Modifier.height(10.dp))
+                SettingRow("Any tag", onClick = { choose("") })
+                if (slug.isNotEmpty() && ItchCatalog.allowed(slug) && listed.none { it.first == slug }) {
+                    SettingRow("Use \"$slug\"", onClick = { choose(slug) })
+                }
+                listed.forEach { (value, label) -> SettingRow(label, onClick = { choose(value) }) }
+            }
+        } else {
+            val (title, options, current) = when (kind) {
+                "sort" -> Triple("Sort by", sorts, query.sort)
+                "price" -> Triple("Price", prices, query.price)
+                else -> Triple("Category", genres, query.genre)
+            }
+            ChoiceDialog(title, options, current, { picking = null }) { picked ->
+                picking = null
+                show(
+                    when (kind) {
+                        "sort" -> query.copy(sort = picked, feedOnly = true)
+                        "price" -> query.copy(price = picked)
+                        else -> query.copy(genre = picked)
+                    },
+                )
+            }
         }
-        ChoiceDialog(title, options, current, { picking = null }) { picked ->
-            picking = null
-            show(
-                when (kind) {
-                    "sort" -> base.copy(sort = picked, feedOnly = true)
-                    "price" -> base.copy(price = picked)
-                    "genre" -> base.copy(genre = picked)
-                    else -> base.copy(tag = picked)
-                },
-            )
+    }
+
+    asking?.let { tag ->
+        GlassDialog("Show adult content?", { asking = null }) {
+            Text("These games are for people 18 and over.", color = InkSoft, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(16.dp))
+            ButtonRow {
+                GlassButton("Cancel") { asking = null }
+                AccentButton("I am 18 or over") {
+                    context.getSharedPreferences("itch", 0).edit().putBoolean("adult_ok", true).apply()
+                    asking = null
+                    show(ItchCatalog.state.value.query.copy(tag = tag))
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(16.dp))
-            .glass(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(modifier.pressable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(10.dp))
+            Modifier.fillMaxWidth().aspectRatio(616f / 353f).shadow(14.dp, shape).clip(shape)
                 .background(SurfaceInk.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (game.image.isNotBlank()) {
-                WebArt(listOf(game.image), game.title, Modifier.fillMaxSize())
-            } else {
-                Icon(Icons.Itch, null, Modifier.size(26.dp), tint = InkFaint)
-            }
+            if (game.image.isNotBlank()) WebArt(listOf(game.image), game.title, Modifier.fillMaxSize())
+            else Icon(Icons.Itch, null, Modifier.size(26.dp), tint = InkFaint)
+            Box(Modifier.matchParentSize().glassEdge(shape))
         }
         Text(game.title, color = Ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
