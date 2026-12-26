@@ -63,6 +63,8 @@ data class ItchUpload(
     val id: String,
     val name: String,
     val size: Long,
+    /** False for a file only "Force download" offers: not marked for Windows, or in another format. */
+    val supported: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("size", size)
 
@@ -235,26 +237,26 @@ object ItchApi {
             ?.let { "?download_key_id=$it" }
             .orEmpty()
 
-    fun uploads(session: ItchSession, game: ItchGame): List<ItchUpload> {
+    fun uploads(session: ItchSession, game: ItchGame, all: Boolean = false): List<ItchUpload> {
         val resolved = resolve(session, game)
         val id = resolved.itchId
         require(id.toLongOrNull()?.let { it > 0 } == true) { "Refresh your itch.io library to load this game" }
         val body = checkResponse(session.apiGet("$BASE/games/$id/uploads${keyQuery(resolved)}"))
-        return parseUploads(body.optJSONArray("uploads") ?: JSONArray())
+        return parseUploads(body.optJSONArray("uploads") ?: JSONArray(), all)
     }
 
-    fun parseUploads(rows: JSONArray): List<ItchUpload> = (0 until rows.length()).mapNotNull { i ->
+    fun parseUploads(rows: JSONArray, all: Boolean = false): List<ItchUpload> = (0 until rows.length()).mapNotNull { i ->
         val file = rows.optJSONObject(i) ?: return@mapNotNull null
         if (file.optString("storage") == "external") return@mapNotNull null
         val platforms = file.optJSONObject("platforms")
         val traits = file.optJSONArray("traits")?.let { list -> (0 until list.length()).map { list.optString(it) } }.orEmpty()
         val windows = platforms?.optBoolean("windows") == true || "p_windows" in traits
         val other = listOf("linux", "osx", "android").any { platforms?.optBoolean(it) == true || "p_$it" in traits }
-        if (!windows && other) return@mapNotNull null
-        val name = file.optString("filename")
-        if (SUPPORTED_EXTENSIONS.none { name.endsWith(it, ignoreCase = true) }) return@mapNotNull null
+        val filename = file.optString("filename")
+        val supported = (windows || !other) && SUPPORTED_EXTENSIONS.any { filename.endsWith(it, ignoreCase = true) }
+        if (!supported && !all) return@mapNotNull null
         val id = file.optString("id").takeIf { it.toLongOrNull()?.let { n -> n > 0 } == true } ?: return@mapNotNull null
-        ItchUpload(id, name, file.optLong("size", file.optLong("size_bytes", 0L)))
+        ItchUpload(id, filename.ifBlank { "download-$id" }, file.optLong("size", file.optLong("size_bytes", 0L)), supported)
     }
 
     fun downloadUrl(game: ItchGame, upload: ItchUpload): String =

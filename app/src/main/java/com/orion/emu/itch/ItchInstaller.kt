@@ -197,7 +197,26 @@ object ItchInstaller {
                     target.outputStream().use { output -> copyBounded(input, output, cancelled) }
                 }
             }
-            else -> throw StoreQueue.Hopeless("Unsupported package format: ${archive.name}")
+            else -> {
+                // Force download can bring any file, so go by what it starts with rather than by its name.
+                val head = archive.inputStream().use { input -> ByteArray(6).also { input.read(it) } }
+                    .joinToString("") { "%02x".format(it) }
+                when {
+                    head.startsWith("504b") -> extractZip(archive, destination, cancelled)
+                    head.startsWith("377abcaf271c") -> extract7z(archive, destination, cancelled)
+                    head.startsWith("1f8b") ->
+                        extractTar(GzipCompressorInputStream(BufferedInputStream(FileInputStream(archive))), destination, cancelled)
+                    head.startsWith("fd377a585a00") ->
+                        extractTar(XZCompressorInputStream(BufferedInputStream(FileInputStream(archive))), destination, cancelled)
+                    head.startsWith("4d5a") -> {
+                        val target = safePath(destination, archive.name + ".exe")
+                        archive.inputStream().use { input ->
+                            target.outputStream().use { output -> copyBounded(input, output, cancelled) }
+                        }
+                    }
+                    else -> throw StoreQueue.Hopeless("Unsupported package format: ${archive.name}")
+                }
+            }
         }
         destination.walkTopDown().forEach {
             if (cancelled()) throw ItchCancelled()
@@ -311,17 +330,11 @@ object ItchInstaller {
         }
     }
 
-    /** Finds all candidate Windows `.exe` files inside [root], excluding uninstallers/redistributables. */
+    /** Finds every Windows `.exe` file inside [root]; the person picks which one is the game. */
     fun findExecutables(root: File): List<File> =
         root.walkTopDown()
             .onEnter { !Files.isSymbolicLink(it.toPath()) }
-            .filter {
-                it.isFile &&
-                    it.extension.equals("exe", ignoreCase = true) &&
-                    !Regex("^(unins|uninstall|crashreport|vc_redist|vcredist)", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(it.name)
-            }
-            .take(512)
+            .filter { it.isFile && it.extension.equals("exe", ignoreCase = true) }
             .toList()
 
     /** Picks the most likely main game executable from [executables] relative to [root]. */
@@ -333,7 +346,8 @@ object ItchInstaller {
             val name = exe.nameWithoutExtension.lowercase()
             val depth = rel.count { it == '/' }
             val penalty = when {
-                name.contains("launcher") || name.contains("config") || name.contains("setup") || name.contains("unitycrashhandler") -> 20
+                name.contains("launcher") || name.contains("config") || name.contains("setup") || name.contains("unitycrashhandler") ||
+                    name.startsWith("unins") || name.startsWith("crashreport") || name.startsWith("vc_redist") || name.startsWith("vcredist") -> 20
                 else -> 0
             }
             val tokenMatch = if (titleTokens.any { it in name }) -5 else 0
