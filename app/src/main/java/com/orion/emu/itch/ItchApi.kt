@@ -91,14 +91,16 @@ object ItchApi {
     /** Validates and canonicalizes an itch.io game URL (`https://<creator>.itch.io/<slug>`). */
     fun gameUrl(url: String): String {
         val uri = URI(url.trim())
-        require(uri.scheme == "https" && uri.host?.endsWith(".itch.io") == true && uri.userInfo == null) {
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        require(scheme == "https" && host?.endsWith(".itch.io") == true && uri.userInfo == null) {
             "Enter an HTTPS itch.io game URL"
         }
         val slug = uri.path.trim('/').split('/')
         require(slug.size == 1 && slug[0].matches(Regex("[A-Za-z0-9_.-]+"))) {
             "Enter the game's main page URL"
         }
-        return "https://${uri.host!!.lowercase()}/${slug[0]}"
+        return "https://$host/${slug[0]}"
     }
 
     fun validKey(token: String): Boolean = token.trim().matches(Regex("[A-Za-z0-9]{40,128}"))
