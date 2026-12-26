@@ -211,8 +211,8 @@ dependencies {
     implementation 'com.github.luben:zstd-jni:1.5.2-3@aar'
     implementation 'org.tukaani:xz:1.7'
     implementation 'org.apache.commons:commons-compress:1.20'
-    // .rar (RAR4 and RAR5) for itch.io downloads
-    implementation 'me.zhanghai.android.libarchive:library:1.1.7'
+    // .rar (RAR4 and RAR5) for itch.io downloads. 1.1.1 and later need a newer compileSdk than 34.
+    implementation 'me.zhanghai.android.libarchive:library:1.1.0'
     implementation files('libs/MidiSynth/MidiSynth.jar')
 
     // Steam: sign-in, the owned library and downloads (JavaSteam, MIT; it needs SpongyCastle on Android), and the sign-in QR code
