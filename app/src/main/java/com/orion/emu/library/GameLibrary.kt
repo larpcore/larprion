@@ -41,6 +41,7 @@ import com.orion.emu.core.DefaultVersion
 import com.orion.emu.core.ExeIconExtractor
 import com.orion.emu.core.WineInfo
 import com.orion.emu.inputcontrols.InputControlsManager
+import com.orion.emu.widget.TouchscreenGestures
 import com.orion.emu.xenvironment.ImageFs
 import com.orion.emu.xenvironment.ImageFsInstaller
 import com.orion.emu.steam.SteamPlay
@@ -875,7 +876,9 @@ class GameLibrary(context: Context) {
             dxvkOverlay = config.get("dxvkHud"),
             dxvkVersion = config.get("version"),
             frameLimit = limit.takeUnless { it.isEmpty() || it == "0" } ?: "off",
-            controlsProfile = shortcut.getExtra("controlsProfile").toIntOrNull()?.takeIf { it > 0 },
+            controlsProfile = shortcut.getExtra("controlsProfile").let { saved ->
+                if (saved == TouchscreenGestures.CHOICE) TouchscreenGestures.CHOICE_ID else saved.toIntOrNull()?.takeIf { it > 0 }
+            },
             arguments = shortcut.getExtra("execArgs"),
             changed = OVERRIDES.any { shortcut.getExtra(it).isNotEmpty() },
             engine = game.program?.let(GameEngine::of),
@@ -906,7 +909,10 @@ class GameLibrary(context: Context) {
             if (DXMLPolicy.isDxml(after.wrapper)) put(Option("dxwrapperConfig", "dxmlFrameLimit", "off"), after.frameLimit)
             else put(Option("dxwrapperConfig", "framerate", "0"), after.frameLimit.toIntOrNull()?.toString() ?: "0")
         }
-        if (after.controlsProfile != before.controlsProfile) put(Option("controlsProfile"), after.controlsProfile?.toString().orEmpty())
+        if (after.controlsProfile != before.controlsProfile) put(
+            Option("controlsProfile"),
+            if (after.controlsProfile == TouchscreenGestures.CHOICE_ID) TouchscreenGestures.CHOICE else after.controlsProfile?.toString().orEmpty(),
+        )
         if (after.arguments != before.arguments) put(Option("execArgs"), after.arguments.trim())
         saveSetup(game.containerId, game, changes)
     }
@@ -921,7 +927,12 @@ class GameLibrary(context: Context) {
         shortcut.saveData()
     }
 
-    fun controlProfiles(): List<Pair<Int, String>> = InputControlsManager(app).profiles.map { it.id to it.name }
+    /** The choices of "Touch controls": the layouts, with the touchscreen mouse under Virtual Gamepad. */
+    fun controlProfiles(): List<Pair<Int, String>> {
+        val layouts = InputControlsManager(app).profiles.map { it.id to it.name }
+        val at = layouts.indexOfFirst { it.second == "Virtual Gamepad" }.let { if (it < 0) layouts.size else it + 1 }
+        return layouts.take(at) + (TouchscreenGestures.CHOICE_ID to "Touchscreen mouse") + layouts.drop(at)
+    }
 
     // ---------------------------------------------------------------- all settings
 

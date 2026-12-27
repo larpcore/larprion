@@ -23,6 +23,8 @@ data class Controls(
     val phoneRumble: Boolean = true,
     /** Whether touch control visuals stay static during input to avoid redraw work. */
     val performanceMode: Boolean = false,
+    /** Whether fingers work as on a Windows tablet, in place of a touch layout. */
+    val touchscreenMouse: Boolean = false,
 )
 
 /** Frame generation. [mode]: 0 automatic (as many as the display can show, up to [multiplier]), 1 fixed multiplier, 2 target frame rate. */
@@ -77,6 +79,7 @@ interface GameSession {
     fun setHideTouchOnExternal(on: Boolean)
     fun setMouseSpeed(speed: Float)
     fun setFloatingSticks(on: Boolean)
+    fun setTouchscreenMouse(on: Boolean)
     fun setTouchMouse(on: Boolean)
     fun setRelativeMouse(on: Boolean)
     fun editControls()

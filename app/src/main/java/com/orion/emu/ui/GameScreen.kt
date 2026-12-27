@@ -710,7 +710,7 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
         Sheet.CONTROLS -> {
             val profiles = remember { model.library.controlProfiles() }
             ChoiceDialog<Int>("Touch controls", listOf(0 to "None") + profiles, settings?.controlsProfile ?: 0, close) { picked ->
-                save { it.copy(controlsProfile = picked.takeIf { id -> id > 0 }) }
+                save { it.copy(controlsProfile = picked.takeIf { id -> id != 0 }) }
             }
         }
         Sheet.ARGUMENTS -> TextDialog("Launch arguments", settings?.arguments.orEmpty(), "-windowed", "Save", close, allowEmpty = true) { text ->
