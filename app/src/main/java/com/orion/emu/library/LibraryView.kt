@@ -8,6 +8,7 @@ enum class LibraryShow(val title: String, val about: String?) {
     STEAM("Steam", null),
     EPIC("Epic Games", null),
     GOG("GOG", null),
+    ITCH("itch.io", null),
     LOCAL("Added by me", "Games you added from the phone's own files"),
 }
 
@@ -22,12 +23,13 @@ enum class LibrarySort(val title: String) {
 
 /** What the library shows and in which order; pure, so that it can be tested. */
 object LibraryView {
-    /** The store a game belongs to: 0 Steam, 1 Epic, 2 GOG, 3 none (added from the phone). */
+    /** The store a game belongs to: 0 Steam, 1 Epic, 2 GOG, 3 itch.io, 4 none (added from the phone). */
     fun storeRank(game: Game): Int = when {
         game.steamApp != null || game.store == Store.STEAM -> 0
         game.store == Store.EPIC -> 1
         game.store == Store.GOG -> 2
-        else -> 3
+        game.store == Store.ITCH -> 3
+        else -> 4
     }
 
     fun matches(game: Game, show: LibraryShow): Boolean = when (show) {
@@ -37,7 +39,8 @@ object LibraryView {
         LibraryShow.STEAM -> storeRank(game) == 0
         LibraryShow.EPIC -> storeRank(game) == 1
         LibraryShow.GOG -> storeRank(game) == 2
-        LibraryShow.LOCAL -> storeRank(game) == 3
+        LibraryShow.ITCH -> storeRank(game) == 3
+        LibraryShow.LOCAL -> storeRank(game) == 4
     }
 
     /** Tags as typed, separated by commas: trimmed, short, no repeats (case aside), at most [MAX_TAGS]. */

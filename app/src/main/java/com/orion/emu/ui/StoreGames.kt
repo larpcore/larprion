@@ -29,6 +29,8 @@ import com.orion.emu.epic.EpicDownload
 import com.orion.emu.epic.EpicDownloads
 import com.orion.emu.gog.GogDownload
 import com.orion.emu.gog.GogDownloads
+import com.orion.emu.itch.ItchDownload
+import com.orion.emu.itch.ItchDownloads
 import com.orion.emu.library.Game
 import com.orion.emu.library.Store
 import com.orion.emu.steam.SteamDownloads
@@ -40,6 +42,7 @@ internal fun storeName(game: Game): String? = when (game.store) {
     Store.STEAM -> "Steam"
     Store.EPIC -> "Epic Games"
     Store.GOG -> "GOG"
+    Store.ITCH -> "itch.io"
     else -> null
 }
 
@@ -47,7 +50,12 @@ internal fun storeName(game: Game): String? = when (game.store) {
 internal fun storeKey(game: Game): String? = game.pending?.substringAfter(':')
 
 internal fun storeProgress(
-    game: Game, epic: Map<String, EpicDownload>, gog: Map<String, GogDownload>, short: Boolean = true, steam: Map<Int, com.orion.emu.steam.Download> = emptyMap(),
+    game: Game,
+    epic: Map<String, EpicDownload>,
+    gog: Map<String, GogDownload>,
+    short: Boolean = true,
+    steam: Map<Int, com.orion.emu.steam.Download> = emptyMap(),
+    itch: Map<String, ItchDownload> = emptyMap(),
 ): StoreProgress? {
     val key = storeKey(game) ?: return null
     return when (game.store) {
@@ -59,6 +67,12 @@ internal fun storeProgress(
         }
         Store.GOG -> gog[key]?.let { d ->
             gogState(d, null, short)?.let { StoreProgress(it, d.progress, d.running, d.step == GogDownload.Step.PAUSED, d.step == GogDownload.Step.FAILED) }
+        }
+        Store.ITCH -> {
+            val hashKey = com.orion.emu.itch.ItchGame(key, "").key
+            itch[hashKey]?.let { d ->
+                itchState(d, null, short)?.let { StoreProgress(it, d.progress, d.running, d.step == ItchDownload.Step.PAUSED, d.step == ItchDownload.Step.FAILED) }
+            }
         }
         else -> null
     }?.takeIf { it.running || it.paused || it.failed }
@@ -99,6 +113,12 @@ internal fun rememberStoreHandle(game: Game): StoreHandle {
             val item = gog.games?.firstOrNull { it.id == key }
             StoreHandle({ GogDownloads.pause(key) }, { item?.let { GogDownloads.clear(key); GogDownloads.start(context, key, it.title) } }, item != null)
         }
+        Store.ITCH -> {
+            val itch: ItchModel = viewModel()
+            val item = itch.games?.firstOrNull { it.id == key } ?: com.orion.emu.itch.ItchCatalog.selected(context, key)
+            val hashKey = com.orion.emu.itch.ItchGame(key, "").key
+            StoreHandle({ ItchDownloads.pause(hashKey) }, { item?.let { ItchDownloads.clear(hashKey); ItchDownloads.start(context, it) } }, item != null)
+        }
         else -> StoreHandle({}, {}, false)
     }
 }
@@ -109,8 +129,9 @@ internal fun StoreGameButton(model: LibraryViewModel, game: Game, modifier: Modi
     val install = LocalInstallRequest.current
     val epic by EpicDownloads.state.collectAsState()
     val gog by GogDownloads.state.collectAsState()
+    val itch by ItchDownloads.state.collectAsState()
     val steam by SteamDownloads.state.collectAsState()
-    val progress = storeProgress(game, epic, gog, short = false, steam = steam)
+    val progress = storeProgress(game, epic, gog, short = false, steam = steam, itch = itch)
     val handle = rememberStoreHandle(game)
     val size = model.storeSizes[game.id]
     Column(modifier) {
@@ -175,6 +196,18 @@ internal fun StorePanel(model: LibraryViewModel, game: Game) {
                 SettingRow("Install to", detail = "Choose where it goes before you download", icon = Icons.Folder, onClick = install)
             }
         }
+        Store.ITCH -> {
+            val itch: ItchModel = viewModel()
+            val item = itch.games?.firstOrNull { it.id == key } ?: com.orion.emu.itch.ItchCatalog.selected(LocalContext.current, key)
+            LaunchedEffect(item?.id) { item?.let { itch.look(it) } }
+            val look = itch.seen[key]
+            val unknown = if (key in itch.looking) "Reading…" else if (key in itch.unanswered || missing != null) "Not known yet" else "…"
+            SettingsGroup(name) {
+                SettingRow("Download", value = look?.download?.takeIf { it > 0 }?.let { ItchDownloads.size(it) } ?: unknown, icon = Icons.Download, trailing = {})
+                look?.primary?.let { SettingRow("Package", value = it.name, icon = Icons.Package, trailing = {}) }
+                SettingRow("Install to", detail = "Choose where it goes before you download", icon = Icons.Folder, onClick = install)
+            }
+        }
     }
     Spacer(Modifier.height(10.dp))
     Text(
@@ -223,6 +256,13 @@ internal fun StoreInstallDialog(model: LibraryViewModel, host: Host, game: Game,
             val downloads by GogDownloads.state.collectAsState()
             val installs by GogDownloads.installs(context).collectAsState()
             gog.games?.firstOrNull { it.id == key }?.let { GogGameDialog(model, host, gog, it, downloads, installs, close, art = game) }
+        }
+        Store.ITCH -> {
+            val itch: ItchModel = viewModel()
+            val downloads by ItchDownloads.state.collectAsState()
+            val installs by ItchDownloads.installs(context).collectAsState()
+            val item = itch.games?.firstOrNull { it.id == key } ?: com.orion.emu.itch.ItchCatalog.selected(context, key)
+            item?.let { ItchGameDialog(model, host, itch, it, downloads, installs, close, art = game) }
         }
     }
 }

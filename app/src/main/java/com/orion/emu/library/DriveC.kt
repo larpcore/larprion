@@ -6,6 +6,7 @@ import android.util.Log
 import com.orion.emu.container.ContainerManager
 import com.orion.emu.epic.EpicDownloads
 import com.orion.emu.gog.GogDownloads
+import com.orion.emu.itch.ItchDownloads
 import com.orion.emu.steam.SafeFiles
 import com.orion.emu.steam.SteamClientFiles
 import com.orion.emu.steam.SteamDownloads
@@ -111,6 +112,7 @@ class DriveC(context: Context) {
             game.steamApp != null -> "OrionGames/Steam"
             game.store == Store.EPIC -> "OrionGames/Epic"
             game.store == Store.GOG -> "OrionGames/GOG"
+            game.store == Store.ITCH -> "OrionGames/itch.io"
             else -> "OrionGames"
         }
         for (vol in StorageVolumes.storeVolumes(app)) {
@@ -275,6 +277,7 @@ class DriveC(context: Context) {
             library.retarget(game, program, cameFrom = if (plan.back) null else plan.from.path)
             EpicDownloads.relocateIfAt(app, plan.from, to)
             GogDownloads.relocateIfAt(app, plan.from, to)
+            ItchDownloads.relocateIfAt(app, plan.from, to)
         } catch (e: Throwable) {
             runCatching { SafeFiles.delete(to) }
             throw e
@@ -371,6 +374,7 @@ class DriveC(context: Context) {
                 library.retarget(game, program, cameFrom = if (back) null else from.path)
                 EpicDownloads.relocateIfAt(app, from, to)
                 GogDownloads.relocateIfAt(app, from, to)
+                ItchDownloads.relocateIfAt(app, from, to)
                 SafeFiles.delete(from)
             }
             under(program, from.absoluteFile) -> {

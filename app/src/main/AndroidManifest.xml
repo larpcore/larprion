@@ -90,6 +90,10 @@
         	android:name="com.orion.emu.epic.EpicDownloadService"
         	android:foregroundServiceType="dataSync"
         	android:exported="false" />
+        <service
+        	android:name="com.orion.emu.itch.ItchDownloadService"
+        	android:foregroundServiceType="dataSync"
+        	android:exported="false" />
 
         <service
         	android:name="com.orion.emu.services.NotificationService"
@@ -119,6 +123,20 @@
             </intent-filter>
         </activity>
 
+
+        <!-- itch.io sends the browser back here after sign-in -->
+        <activity
+            android:name="com.orion.emu.itch.ItchRedirectActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="orion" android:host="itch-callback" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name="com.orion.emu.XServerDisplayActivity"

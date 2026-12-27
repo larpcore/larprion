@@ -81,6 +81,7 @@ sealed interface Screen {
     data object Steam : Screen
     data object Gog : Screen
     data object Epic : Screen
+    data object Itch : Screen
     data object Backup : Screen
     data class Achievements(val appId: Int, val game: String) : Screen
     data class StoreAchievements(val store: String, val key: String, val game: String) : Screen
@@ -951,12 +952,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             com.orion.emu.epic.EpicDownloads.restore(getApplication())
             com.orion.emu.gog.GogDownloads.restore(getApplication())
+            com.orion.emu.itch.ItchDownloads.restore(getApplication())
         }
         resumeDownloads()
         viewModelScope.launch { SteamDownloads.installs.drop(1).collect { refresh() } }
         // a game that finished installing leaves the not-installed games and takes its place among the others, with the same id
         viewModelScope.launch { com.orion.emu.epic.EpicDownloads.installs(getApplication()).drop(1).collect { refresh() } }
         viewModelScope.launch { com.orion.emu.gog.GogDownloads.installs(getApplication()).drop(1).collect { refresh() } }
+        viewModelScope.launch { com.orion.emu.itch.ItchDownloads.installs(getApplication()).drop(1).collect { refresh() } }
         loadSizes()
         refreshStores(force = true)
         lookForStoreUpdates()
@@ -1001,10 +1004,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val account = when (store) {
             Store.STEAM -> SteamAccount(app).name()
             Store.EPIC -> com.orion.emu.epic.EpicSession(com.orion.emu.epic.EpicAccount(app)).name()
+            Store.ITCH -> com.orion.emu.itch.ItchSession(com.orion.emu.itch.ItchAccount(app)).name()
             else -> com.orion.emu.gog.GogSession(com.orion.emu.gog.GogAccount(app)).name()
         }
         if (account == null) { back(); open(signIn) }
-        else showLibrary(when (store) { Store.STEAM -> LibraryShow.STEAM; Store.EPIC -> LibraryShow.EPIC; else -> LibraryShow.GOG })
+        else showLibrary(when (store) { Store.STEAM -> LibraryShow.STEAM; Store.EPIC -> LibraryShow.EPIC; Store.ITCH -> LibraryShow.ITCH; else -> LibraryShow.GOG })
     }
 
     fun showWide(value: Boolean) {
@@ -1073,8 +1077,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<android.app.Application>()
         val epicInstalls = com.orion.emu.epic.EpicDownloads.installs(app).value
         val gogInstalls = com.orion.emu.gog.GogDownloads.installs(app).value
+        val itchInstalls = com.orion.emu.itch.ItchDownloads.installs(app).value
         val epicSession = com.orion.emu.epic.EpicSession(com.orion.emu.epic.EpicAccount(app))
         val gogSession = com.orion.emu.gog.GogSession(com.orion.emu.gog.GogAccount(app))
+        val itchSession = com.orion.emu.itch.ItchSession(com.orion.emu.itch.ItchAccount(app))
         // a finished install hides its game only while a card holds its program: after a container was deleted or the card removed the files
         // are still there, and the game is listed again to install, which takes them over as they are
         val withCard = installed.mapNotNull { com.orion.emu.library.StoreInstalls.of(app, it) }.map { it.store to it.key }.toSet()
@@ -1082,6 +1088,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             .filter { !(epicInstalls[it.id]?.finished == true && (Store.EPIC to it.id) in withCard) }.map { OwnedGame(Store.EPIC, it.id, it.title ?: it.id, it.tall, it.wide) }
         val gog = if (gogSession.name() == null) emptyList() else com.orion.emu.gog.GogLibrary(app, gogSession).cached()
             .filter { !(gogInstalls[it.id]?.finished == true && (Store.GOG to it.id) in withCard) }.map { OwnedGame(Store.GOG, it.id, it.title, it.cover ?: it.image, it.background) }
+        val itch = if (itchSession.name() == null) emptyList() else com.orion.emu.itch.ItchLibrary(app, itchSession).cached()
+            .filter { !(itchInstalls[it.key]?.finished == true && (Store.ITCH to it.key) in withCard) }.map { OwnedGame(Store.ITCH, it.id, it.title, it.image.ifBlank { null }) }
         // Steam: the owned games, less those with a card and those that have been installed (or are being)
         val steam = if (SteamAccount(app).name() == null) emptyList() else {
             val library = SteamLibrary(app)
@@ -1090,7 +1098,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val have = installed.mapNotNull { it.steamApp }.toSet() + (library.installed().keys - fetching)
             library.cached().filter { it.playable && it.id !in have }.map { OwnedGame(Store.STEAM, it.id.toString(), it.name, size = it.diskBytes()) }
         }
-        return steam + epic + gog
+        return steam + epic + gog + itch
     }
 
     /** What the stores said last time about the space each game takes, so that the tiles show it at once and offline. */
@@ -1100,7 +1108,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val sizes = withContext(Dispatchers.IO) {
                 val epic = runCatching { com.orion.emu.epic.EpicLooks(app, com.orion.emu.epic.EpicSession(com.orion.emu.epic.EpicAccount(app))).all() }.getOrDefault(emptyMap())
                 val gog = runCatching { com.orion.emu.gog.GogLooks(app, com.orion.emu.gog.GogSession(com.orion.emu.gog.GogAccount(app))).all() }.getOrDefault(emptyMap())
-                epic.mapKeys { Store.pendingId(Store.EPIC, it.key) }.mapValues { it.value.disk } + gog.mapKeys { Store.pendingId(Store.GOG, it.key) }.mapValues { it.value.disk }
+                val itch = runCatching { com.orion.emu.itch.ItchLooks(app, com.orion.emu.itch.ItchSession(com.orion.emu.itch.ItchAccount(app))).all() }.getOrDefault(emptyMap())
+                epic.mapKeys { Store.pendingId(Store.EPIC, it.key) }.mapValues { it.value.disk } +
+                    gog.mapKeys { Store.pendingId(Store.GOG, it.key) }.mapValues { it.value.disk } +
+                    itch.mapKeys { Store.pendingId(Store.ITCH, it.key) }.mapValues { it.value.disk }
             }
             storeSizes = storeSizes + sizes
         }
@@ -1112,7 +1123,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             message = "No internet connection. Your stores are read when you are back."
             return
         }
-        message = "Reading your Steam, GOG and Epic libraries…"
+        message = "Reading your Steam, GOG, Epic and itch.io libraries…"
         refreshStores(force = true)
     }
 
@@ -1125,7 +1136,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<android.app.Application>()
         val now = System.currentTimeMillis()
         fun due(store: String) = com.orion.emu.library.StoreSync.isDue(lastStoreRead[store], now, force, STORES_EVERY_MS)
-        if (!listOf(Store.EPIC, Store.GOG, Store.STEAM).any(::due)) return
+        if (!listOf(Store.EPIC, Store.GOG, Store.ITCH, Store.STEAM).any(::due)) return
         readingStores = viewModelScope.launch(Dispatchers.IO) {
             if (!Connection.possible(app)) return@launch
             suspend fun read(store: String, signedIn: () -> Boolean, ask: suspend () -> Unit) {
@@ -1146,6 +1157,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             }
             read(Store.GOG, { com.orion.emu.gog.GogSession(com.orion.emu.gog.GogAccount(app)).name() != null }) {
                 com.orion.emu.gog.GogLibrary(app, com.orion.emu.gog.GogSession(com.orion.emu.gog.GogAccount(app))).refresh()
+            }
+            read(Store.ITCH, { com.orion.emu.itch.ItchSession(com.orion.emu.itch.ItchAccount(app)).name() != null }) {
+                com.orion.emu.itch.ItchLibrary(app, com.orion.emu.itch.ItchSession(com.orion.emu.itch.ItchAccount(app))).refresh()
             }
             // Steam's reading goes through its client connection: not while a download or game is running
             if (SteamDownloads.state.value.values.none { it.running } && ProcessHelper.listRunningWineProcesses().isEmpty()) {
@@ -1186,6 +1200,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             val session = com.orion.emu.epic.EpicSession(com.orion.emu.epic.EpicAccount(app))
                             val item = com.orion.emu.epic.EpicLibrary(app, session).cached().firstOrNull { it.id == own.key } ?: return@runCatching null
                             com.orion.emu.epic.EpicLooks(app, session).fetch(item).disk
+                        } else if (own.store == Store.ITCH) {
+                            val session = com.orion.emu.itch.ItchSession(com.orion.emu.itch.ItchAccount(app))
+                            val item = com.orion.emu.itch.ItchLibrary(app, session).cached().firstOrNull { it.id == own.key } ?: return@runCatching null
+                            com.orion.emu.itch.ItchLooks(app, session).fetch(item).disk.takeIf { it > 0 }
                         } else {
                             val session = com.orion.emu.gog.GogSession(com.orion.emu.gog.GogAccount(app))
                             com.orion.emu.gog.GogLooks(app, session).fetch(own.key, com.orion.emu.gog.GogDownloads.preferredLanguages()).disk
@@ -1217,7 +1235,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         if (file.deleteRecursively()) bytes += size
                     }
                     // only these: other folders in the cache hold work in progress
-                    listOf("epic-art", "gog-art", "steam-art").forEach { drop(java.io.File(app.cacheDir, it)) }
+                    listOf("epic-art", "gog-art", "steam-art", "itch-page", "itch-catalog").forEach { drop(java.io.File(app.cacheDir, it)) }
                     away.mapNotNull { it.info.steamId }.forEach { drop(java.io.File(app.cacheDir, "about-$it.json")) }
                     away.forEach { bytes += library.forgetFetched(it.id) }
                     val images = coil.Coil.imageLoader(app)
@@ -1228,6 +1246,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 }
             }.getOrNull()
             forgetStoreAbout()
+            com.orion.emu.itch.ItchDetails.forget()
+            com.orion.emu.itch.ItchCatalog.forget()
             away.forEach {
                 tried.remove(it.id)
                 sizeAsked.remove(it.id)
@@ -1525,6 +1545,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
                 val done = { finished.complete(Unit); Unit }
                 if (managed.store == com.orion.emu.library.Store.GOG) com.orion.emu.gog.GogDownloads.uninstall(getApplication(), managed.key, done)
+                else if (managed.store == com.orion.emu.library.Store.ITCH) com.orion.emu.itch.ItchDownloads.uninstall(getApplication(), managed.key, done)
                 else com.orion.emu.epic.EpicDownloads.uninstall(getApplication(), managed.key, done)
                 kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(120_000) { finished.await() } }
             } else if (steam == null) library.delete(game) else {

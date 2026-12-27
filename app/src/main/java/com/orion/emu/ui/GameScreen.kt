@@ -653,7 +653,7 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
                 }, icon = Icons.Save)
                 SettingRow("Remove from library", detail = "The game's files stay on the phone", onClick = { onSheet(Sheet.REMOVE) }, icon = Icons.Close)
                 SettingRow(
-                    "Delete from the phone", detail = if (game.steamApp != null || game.store == Store.GOG || game.store == Store.EPIC) "Uninstalls it and deletes its files" else "Deletes the game's folder for good",
+                    "Delete from the phone", detail = if (game.steamApp != null || game.store == Store.GOG || game.store == Store.EPIC || game.store == Store.ITCH) "Uninstalls it and deletes its files" else "Deletes the game's folder for good",
                     onClick = { onSheet(Sheet.DELETE) }, icon = Icons.Trash,
                 )
             }
@@ -793,7 +793,7 @@ private fun DeleteDialog(model: LibraryViewModel, game: Game, close: () -> Unit)
         fun line(text: String, color: Color = InkSoft) =
             Text(text, Modifier.padding(horizontal = 6.dp, vertical = 3.dp), color = color, style = MaterialTheme.typography.bodyMedium)
         when {
-            managed != null -> line("The game is uninstalled: its files are deleted from the phone and it goes back to your ${if (managed.store == Store.GOG) "GOG" else "Epic"} games, ready to download again. Saves kept inside containers stay.")
+            managed != null -> line("The game is uninstalled: its files are deleted from the phone and it goes back to your ${when (managed.store) { Store.GOG -> "GOG"; Store.ITCH -> "itch.io"; else -> "Epic" }} games, ready to download again. Saves kept inside containers stay.")
             steam -> line("The game is uninstalled: its files are deleted from the phone for good and its card leaves the library. Saves kept inside containers stay.")
             found == null -> Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.Center) {
                 CircularProgressIndicator(Modifier.size(26.dp), color = Amber, strokeWidth = 3.dp)

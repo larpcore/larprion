@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.orion.emu.epic.EpicDownloads
 import com.orion.emu.gog.GogDownloads
+import com.orion.emu.itch.ItchDownloads
 import com.orion.emu.steam.SteamDownloads
 
 /** Asked once, at the first game download: may Orion work without battery limits, so that the phone does not stop it? */
@@ -24,7 +25,8 @@ fun BatteryPrompt() {
     val steam by SteamDownloads.state.collectAsState()
     val gog by GogDownloads.state.collectAsState()
     val epic by EpicDownloads.state.collectAsState()
-    val downloading = steam.values.any { it.running } || gog.values.any { it.running } || epic.values.any { it.running }
+    val itch by ItchDownloads.state.collectAsState()
+    val downloading = steam.values.any { it.running } || gog.values.any { it.running } || epic.values.any { it.running } || itch.values.any { it.running }
     val memory = remember { context.getSharedPreferences("orion_battery", 0) }
     var asking by remember { mutableStateOf(false) }
 

@@ -210,6 +210,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                         Screen.Steam -> SteamScreen(model, host)
                         Screen.Gog -> GogScreen(model, host)
                         Screen.Epic -> EpicScreen(model, host)
+                        Screen.Itch -> ItchScreen(model, host)
                         Screen.Backup -> BackupScreen(model, host)
                         is Screen.Achievements -> AchievementsScreen(model, page.appId, page.game)
                         is Screen.StoreAchievements -> StoreAchievementsScreen(model, page.store, page.key, page.game)

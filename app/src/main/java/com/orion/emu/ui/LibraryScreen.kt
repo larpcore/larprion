@@ -86,6 +86,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     val all = model.games
     val epicDownloads by com.orion.emu.epic.EpicDownloads.state.collectAsState()
     val gogDownloads by com.orion.emu.gog.GogDownloads.state.collectAsState()
+    val itchDownloads by com.orion.emu.itch.ItchDownloads.state.collectAsState()
     val steamDownloads by SteamDownloads.state.collectAsState()
     val arranged = remember(all, model.shelf, term, searching, model.show, model.sort, model.installedFirst, model.tag, model.collection, model.collections) {
         val list = LibraryView.arrange(all.orEmpty().filter { !searching || it.name.contains(term.trim(), ignoreCase = true) }, model.show, model.sort, model.installedFirst, model.tag, model.members)
@@ -99,7 +100,8 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     val context = androidx.compose.ui.platform.LocalContext.current
     val epicInstalls by com.orion.emu.epic.EpicDownloads.installs(context).collectAsState()
     val gogInstalls by com.orion.emu.gog.GogDownloads.installs(context).collectAsState()
-    val managed = remember(all, epicInstalls, gogInstalls) {
+    val itchInstalls by com.orion.emu.itch.ItchDownloads.installs(context).collectAsState()
+    val managed = remember(all, epicInstalls, gogInstalls, itchInstalls) {
         all.orEmpty().filter { it.pending == null }.mapNotNull { game ->
             com.orion.emu.library.StoreInstalls.of(context, game)?.let { game.id to it.key }
         }.toMap()
@@ -107,16 +109,18 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     // games being fetched, updated or repaired: true while one is moving, false when it is paused or has failed
     val downloading = all.orEmpty().mapNotNull { game ->
         val moving: Boolean? = if (game.pending != null) {
-            storeProgress(game, epicDownloads, gogDownloads, steam = steamDownloads)?.running
+            storeProgress(game, epicDownloads, gogDownloads, steam = steamDownloads, itch = itchDownloads)?.running
         } else {
             val key = managed[game.id]
             val steam = game.steamApp?.let { steamDownloads[it] }?.takeIf { it.unfinished }
             val epic = epicDownloads[key]?.takeIf { game.store == com.orion.emu.library.Store.EPIC }
             val gog = gogDownloads[key]?.takeIf { game.store == com.orion.emu.library.Store.GOG }
+            val itch = itchDownloads[key]?.takeIf { game.store == com.orion.emu.library.Store.ITCH }
             when {
                 steam != null -> steam.running
                 epic != null && (epic.running || epic.step == com.orion.emu.epic.EpicDownload.Step.PAUSED || epic.step == com.orion.emu.epic.EpicDownload.Step.FAILED) -> epic.running
                 gog != null && (gog.running || gog.step == com.orion.emu.gog.GogDownload.Step.PAUSED || gog.step == com.orion.emu.gog.GogDownload.Step.FAILED) -> gog.running
+                itch != null && (itch.running || itch.step == com.orion.emu.itch.ItchDownload.Step.PAUSED || itch.step == com.orion.emu.itch.ItchDownload.Step.FAILED) -> itch.running
                 else -> null
             }
         }
@@ -449,6 +453,7 @@ internal fun StoreBadge(game: Game, modifier: Modifier = Modifier) {
         game.steamApp != null || game.store == Store.STEAM -> Icons.Steam to "Steam"
         game.store == Store.GOG -> Icons.Gog to "GOG"
         game.store == Store.EPIC -> Icons.Epic to "Epic Games"
+        game.store == Store.ITCH -> Icons.Itch to "itch.io"
         else -> return
     }
     Box(modifier.size(28.dp).clip(CircleShape).background(Color(0xA6101012)), contentAlignment = Alignment.Center) {

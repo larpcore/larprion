@@ -93,7 +93,15 @@ fun AddGameScreen(model: LibraryViewModel, host: Host, landscape: Boolean) {
     val cramped = screen.shallow || screen.tiny
     // signed in: the store's games are in the library; not yet: the page where to sign in
     val toStore = { to: Screen ->
-        model.openStore(when (to) { Screen.Steam -> com.orion.emu.library.Store.STEAM; Screen.Epic -> com.orion.emu.library.Store.EPIC; else -> com.orion.emu.library.Store.GOG }, to)
+        model.openStore(
+            when (to) {
+                Screen.Steam -> com.orion.emu.library.Store.STEAM
+                Screen.Epic -> com.orion.emu.library.Store.EPIC
+                Screen.Itch -> com.orion.emu.library.Store.ITCH
+                else -> com.orion.emu.library.Store.GOG
+            },
+            to,
+        )
     }
     Box(Modifier.fillMaxSize()) {
         Row(
@@ -106,6 +114,7 @@ fun AddGameScreen(model: LibraryViewModel, host: Host, landscape: Boolean) {
                         RoundButton(Icons.Steam, "Install from Steam") { toStore(Screen.Steam) }
                         RoundButton(Icons.Gog, "Install from GOG") { toStore(Screen.Gog) }
                         RoundButton(Icons.Epic, "Install from Epic Games") { toStore(Screen.Epic) }
+                        RoundButton(Icons.Itch, "Install from itch.io") { model.open(Screen.Itch) }
                     }
                 }
                 if (!cramped) {
@@ -113,6 +122,7 @@ fun AddGameScreen(model: LibraryViewModel, host: Host, landscape: Boolean) {
                         SettingRow("Install from Steam", detail = "Your Steam games, in the library", icon = Icons.Steam, onClick = { toStore(Screen.Steam) })
                         SettingRow("Install from GOG", detail = "Your GOG games, in the library", icon = Icons.Gog, onClick = { toStore(Screen.Gog) })
                         SettingRow("Install from Epic Games", detail = "Your Epic games, in the library", icon = Icons.Epic, onClick = { toStore(Screen.Epic) })
+                        SettingRow("Install from itch.io", detail = "Your itch.io games and catalog", icon = Icons.Itch, onClick = { model.open(Screen.Itch) })
                     }
                     Spacer(Modifier.height(16.dp))
                     Text("ON THIS PHONE", Modifier.padding(start = 16.dp, bottom = 8.dp), color = InkFaint, style = MaterialTheme.typography.labelMedium)

@@ -3,6 +3,7 @@ package com.orion.emu.library
 import android.content.Context
 import com.orion.emu.epic.EpicDownloads
 import com.orion.emu.gog.GogDownloads
+import com.orion.emu.itch.ItchDownloads
 import java.io.File
 
 /** An installed game of GOG or Epic as its store knows it: the store, its key there (product id or app name) and the build that is on the phone. */
@@ -23,6 +24,8 @@ object StoreInstalls {
             ?.let { Managed(Store.GOG, it.product, it.buildId) }
         Store.EPIC -> EpicDownloads.installs(context).value.values.firstOrNull { it.finished && inside(game.program, it.path) }
             ?.let { Managed(Store.EPIC, it.app, it.build) }
+        Store.ITCH -> ItchDownloads.installs(context).value.values.firstOrNull { it.finished && inside(game.program, it.path) }
+            ?.let { Managed(Store.ITCH, it.key, it.uploadId) }
         else -> null
     }
 }

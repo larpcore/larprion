@@ -71,7 +71,7 @@ data class Game(
     val playtimeMs: Long,
     /** The Steam app id of a game Valve's client starts. */
     val steamApp: Int? = null,
-    /** The store a game was installed from other than Steam: [Store.GOG] or [Store.EPIC]. */
+    /** The store a game was installed from other than Steam: [Store.GOG], [Store.EPIC], or [Store.ITCH]. */
     val store: String? = null,
     /** For a game the account owns and the phone does not hold yet: its store and key ("epic:AppName"). Such a game has no shortcut or container. */
     val pending: String? = null,
@@ -83,6 +83,7 @@ data class Game(
 object Store {
     const val GOG = "gog"
     const val EPIC = "epic"
+    const val ITCH = "itch"
 
     /** A game of Steam that is in the library before it is installed (an installed one is told by its Steam app id). */
     const val STEAM = "steam"
@@ -326,12 +327,13 @@ class GameLibrary(context: Context) {
 
     /** The store behind a game: what it was added with, or else where its files are. */
     private fun storeOf(shortcut: Shortcut, program: File?): String? {
-        shortcut.getExtra("store").takeIf { it == Store.GOG || it == Store.EPIC }?.let { return it }
+        shortcut.getExtra("store").takeIf { it == Store.GOG || it == Store.EPIC || it == Store.ITCH }?.let { return it }
         if (shortcut.getExtra("execArgs").contains("-epicapp=")) return Store.EPIC
         val path = program?.path ?: return null
         return when {
             "/OrionGames/Epic/" in path || "/files/epic/games/" in path -> Store.EPIC
             "/OrionGames/GOG/" in path || "/files/gog/games/" in path -> Store.GOG
+            "/OrionGames/itch.io/" in path || "/files/itch/games/" in path -> Store.ITCH
             else -> null
         }
     }

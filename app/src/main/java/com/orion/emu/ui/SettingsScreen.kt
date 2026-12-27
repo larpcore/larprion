@@ -61,6 +61,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
     val steam: SteamModel = viewModel()
     val gog: GogModel = viewModel()
     val epic: EpicModel = viewModel()
+    val itch: ItchModel = viewModel()
     val installs by SteamDownloads.installs.collectAsState()
     LaunchedEffect(installs) { steam.reload() }
 
@@ -79,6 +80,11 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                     "Epic Games", icon = Icons.Epic, onClick = { model.open(Screen.Epic) }, value = epic.account,
                     detail = epic.reading ?: epic.games?.takeIf { epic.account != null && it.isNotEmpty() }?.let { counted(it.size, "game", "games") }
                         ?: "Sign in to bring your games into the library",
+                )
+                SettingRow(
+                    "itch.io", icon = Icons.Itch, onClick = { model.open(Screen.Itch) }, value = itch.account,
+                    detail = itch.reading ?: itch.games?.takeIf { itch.account != null && it.isNotEmpty() }?.let { counted(it.size, "game", "games") }
+                        ?: "Sign in or browse free Windows games",
                 )
             }
         }

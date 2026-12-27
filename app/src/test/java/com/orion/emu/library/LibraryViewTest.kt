@@ -17,6 +17,7 @@ class LibraryViewTest {
         game("Zeta", steam = 1, played = 50, added = 5, time = 900),
         game("alpha", store = Store.EPIC, pending = "epic:a", added = 9),
         game("Beta", store = Store.GOG, played = 70, added = 2, time = 100),
+        game("Gamma", store = Store.ITCH, pending = "itch:https://dev.itch.io/gamma", added = 3),
         game("Mine", added = 7, time = 400),
         game("Omega", store = Store.STEAM, pending = "steam:3", added = 1),
     )
@@ -24,9 +25,9 @@ class LibraryViewTest {
     private fun names(show: LibraryShow = LibraryShow.ALL, sort: LibrarySort = LibrarySort.NAME, first: Boolean = false) =
         LibraryView.arrange(all, show, sort, first).map { it.name }
 
-    @Test fun sortsByName() = assertEquals(listOf("alpha", "Beta", "Mine", "Omega", "Zeta"), names())
+    @Test fun sortsByName() = assertEquals(listOf("alpha", "Beta", "Gamma", "Mine", "Omega", "Zeta"), names())
 
-    @Test fun installedGamesCanComeFirst() = assertEquals(listOf("Beta", "Mine", "Zeta", "alpha", "Omega"), names(first = true))
+    @Test fun installedGamesCanComeFirst() = assertEquals(listOf("Beta", "Mine", "Zeta", "alpha", "Gamma", "Omega"), names(first = true))
 
     @Test fun recentlyPlayedAndMostPlayed() {
         assertEquals(listOf("Beta", "Zeta"), names(sort = LibrarySort.PLAYED).take(2))
@@ -34,15 +35,16 @@ class LibraryViewTest {
         assertEquals(listOf("alpha", "Mine", "Zeta"), names(sort = LibrarySort.ADDED).take(3))
     }
 
-    @Test fun storeGroupsSteamEpicGogThenTheRest() =
-        assertEquals(listOf("Omega", "Zeta", "alpha", "Beta", "Mine"), names(sort = LibrarySort.STORE))
+    @Test fun storeGroupsSteamEpicGogItchThenTheRest() =
+        assertEquals(listOf("Omega", "Zeta", "alpha", "Beta", "Gamma", "Mine"), names(sort = LibrarySort.STORE))
 
     @Test fun filtersByInstallStateAndStore() {
-        assertEquals(listOf("alpha", "Omega"), names(LibraryShow.NOT_INSTALLED))
+        assertEquals(listOf("alpha", "Gamma", "Omega"), names(LibraryShow.NOT_INSTALLED))
         assertEquals(listOf("Beta", "Mine", "Zeta"), names(LibraryShow.INSTALLED))
         assertEquals(listOf("Omega", "Zeta"), names(LibraryShow.STEAM))
         assertEquals(listOf("alpha"), names(LibraryShow.EPIC))
         assertEquals(listOf("Beta"), names(LibraryShow.GOG))
+        assertEquals(listOf("Gamma"), names(LibraryShow.ITCH))
         assertEquals(listOf("Mine"), names(LibraryShow.LOCAL))
     }
 
