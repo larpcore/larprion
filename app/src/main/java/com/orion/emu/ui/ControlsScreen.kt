@@ -1,6 +1,9 @@
 package com.orion.emu.ui
 
 import android.content.Intent
+import android.content.SharedPreferences
+import androidx.preference.PreferenceManager
+import com.orion.emu.widget.TouchscreenGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -117,6 +120,7 @@ fun ControlsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                     )
                 }
             }
+            if (all != null) item(span = { GridItemSpan(maxLineSpan) }) { TouchscreenMouseSettings() }
         }
     }
 
@@ -139,6 +143,55 @@ fun ControlsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
         model.createLayout(it)
     }
     if (ready) ReadyMade(model) { ready = false }
+}
+
+/** How the touchscreen mouse behaves, in every game. It is switched on per game, in the game menu. */
+@Composable
+private fun TouchscreenMouseSettings() {
+    val context = LocalContext.current
+    val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
+    var swipeScrolls by remember { mutableStateOf(prefs.getBoolean(TouchscreenGestures.SWIPE_SCROLLS, false)) }
+    var longPress by remember { mutableFloatStateOf(prefs.getInt(TouchscreenGestures.LONG_PRESS_MS, 500).toFloat()) }
+    var jitter by remember { mutableStateOf(prefs.getInt(TouchscreenGestures.JITTER, 1)) }
+    var speed by remember { mutableFloatStateOf(prefs.getFloat(TouchscreenGestures.SCROLL_SPEED, 1f)) }
+
+    SettingsGroup("Touchscreen mouse", Modifier.padding(top = 6.dp)) {
+        SettingRow("One-finger swipe", detail = "Turn the mode on in the game menu, under Input controls", icon = Icons.Pointer)
+        Segmented(listOf("Drag", "Scroll"), if (swipeScrolls) 1 else 0, Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            swipeScrolls = it == 1
+            prefs.edit().putBoolean(TouchscreenGestures.SWIPE_SCROLLS, swipeScrolls).apply()
+        }
+        SettingRow("Long-press time", value = "${longPress.roundToInt()} ms")
+        GlassSlider(
+            longPress, { longPress = (it / 50).roundToInt() * 50f }, Modifier.padding(horizontal = 18.dp), range = 250f..1000f,
+            onDone = { prefs.edit().putInt(TouchscreenGestures.LONG_PRESS_MS, longPress.roundToInt()).apply() },
+        )
+        SettingRow("Jitter tolerance", detail = "How far a finger may wobble and still count as a tap")
+        Segmented(listOf("Low", "Medium", "High"), jitter, Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            jitter = it
+            prefs.edit().putInt(TouchscreenGestures.JITTER, it).apply()
+        }
+        SettingRow("Scroll speed", value = "${(speed * 100).roundToInt()} %")
+        GlassSlider(
+            speed, { speed = (it * 20).roundToInt() / 20f }, Modifier.padding(horizontal = 18.dp), range = 0.25f..3f,
+            onDone = { prefs.edit().putFloat(TouchscreenGestures.SCROLL_SPEED, speed).apply() },
+        )
+        PrefSwitch(prefs, TouchscreenGestures.SHOW_POINTER, "Show mouse pointer")
+        PrefSwitch(prefs, TouchscreenGestures.PINCH_ZOOM, "Pinch to zoom", "Sends Ctrl and the mouse wheel")
+        PrefSwitch(prefs, TouchscreenGestures.HOLD_RING, "Ring when a hold registers")
+        PrefSwitch(prefs, TouchscreenGestures.HOLD_VIBRATE, "Vibrate when a hold registers")
+        PrefSwitch(prefs, TouchscreenGestures.KEYBOARD_TAP, "Three-finger tap for the keyboard")
+    }
+}
+
+@Composable
+private fun PrefSwitch(prefs: SharedPreferences, key: String, title: String, detail: String? = null) {
+    var on by remember { mutableStateOf(prefs.getBoolean(key, true)) }
+    val change = { value: Boolean ->
+        on = value
+        prefs.edit().putBoolean(key, value).apply()
+    }
+    SettingRow(title, detail = detail, onClick = { change(!on) }, trailing = { Toggle(on, onChange = change) })
 }
 
 @Composable

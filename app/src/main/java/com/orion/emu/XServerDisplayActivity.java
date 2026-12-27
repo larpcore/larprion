@@ -102,6 +102,7 @@ import com.orion.emu.ingame.PowerGoal;
 import com.orion.emu.widget.ControlsOverlay;
 import com.orion.emu.widget.InputControlsView;
 import com.orion.emu.widget.TouchpadView;
+import com.orion.emu.widget.TouchscreenGestures;
 import com.orion.emu.widget.XServerView;
 import com.orion.emu.winhandler.MouseEventFlags;
 import com.orion.emu.winhandler.WinHandler;
@@ -643,7 +644,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             @Override
             public void onUpdateWindowContent(Window window) {
                 if (!winStarted[0] && window.isApplicationWindow()) {
-                    if (!xServer.isSimulateTouchScreen() && !xServer.isRelativeMouseMovement()) xServerView.setCursorVisible(true);
+                    // not when the touchscreen mouse is on with its pointer switched off
+                    boolean pointerOff = touchscreenMouse && !preferences.getBoolean(TouchscreenGestures.SHOW_POINTER, true);
+                    if (!pointerOff && !xServer.isSimulateTouchScreen() && !xServer.isRelativeMouseMovement()) xServerView.setCursorVisible(true);
                     layer.hideLaunch();
                     winStarted[0] = true;
                 }
@@ -1383,9 +1386,41 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 if (!own("orionMouseSpeed").isEmpty()) mouseSpeed = Float.parseFloat(own("orionMouseSpeed"));
                 if (!own("orionZoom").isEmpty()) setZoom(Float.parseFloat(own("orionZoom")));
             } catch (NumberFormatException ignored) {}
+            if (own("controlsProfile").equals(TouchscreenGestures.CHOICE)) applyTouchscreenMouse(true);
         } finally {
             restoringLook = false;
         }
+    }
+
+    // "Touchscreen mouse": it needs the absolute pointer, so it sets the mouse settings aside while on and puts them back after
+    private boolean touchscreenMouse, relativeBeforeTouchscreen, mouseDisabledBeforeTouchscreen, simTouchBeforeTouchscreen;
+
+    private void applyTouchscreenMouse(boolean on) {
+        if (on == touchscreenMouse) return;
+        touchscreenMouse = on;
+        if (on) {
+            hideInputControls();
+            relativeBeforeTouchscreen = xServer.isRelativeMouseMovement();
+            mouseDisabledBeforeTouchscreen = xServer.isMouseDisabled();
+            simTouchBeforeTouchscreen = touchpadView.isSimTouchScreen();
+            touchpadView.setSimTouchScreen(false);
+            xServer.setRelativeMouseMovement(false);
+            xServer.setMouseDisabled(false);
+            touchpadView.setTouchscreenMouse(true);
+            if (!preferences.getBoolean(TouchscreenGestures.SHOW_POINTER, true)) xServerView.setCursorVisible(false);
+        } else {
+            touchpadView.setTouchscreenMouse(false);
+            touchpadView.setSimTouchScreen(simTouchBeforeTouchscreen);
+            xServer.setRelativeMouseMovement(relativeBeforeTouchscreen);
+            xServer.setMouseDisabled(mouseDisabledBeforeTouchscreen);
+        }
+    }
+
+    @Override
+    public void setTouchscreenMouse(boolean on) {
+        applyTouchscreenMouse(on);
+        // the same setting as the game's "Touch controls"; when switched off, setProfile writes what replaces it
+        if (on) keep("controlsProfile", TouchscreenGestures.CHOICE);
     }
 
     @Override
@@ -1441,11 +1476,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         return new Controls(profiles, current != null ? current.id : null, inputControlsView.isShowTouchscreenControls(),
                 autoHideControls(), ownFlag("orionHaptics", preferences.getBoolean("touchscreen_haptics_enabled", false)),
                 inputControlsView.isDynamicJoysticks(), !xServer.isMouseDisabled(), xServer.isRelativeMouseMovement(), menuByController(),
-                preferences.getBoolean("hide_touch_with_external_input", true), mouseSpeed, phoneRumble(), inputControlsView.isPerformanceMode());
+                preferences.getBoolean("hide_touch_with_external_input", true), mouseSpeed, phoneRumble(), inputControlsView.isPerformanceMode(),
+                touchscreenMouse);
     }
 
     @Override
     public void setProfile(Integer id) {
+        // choosing a layout, or Off, leaves the touchscreen mouse
+        setTouchscreenMouse(false);
         ControlsProfile profile = id != null ? inputControlsManager.getProfile(id) : null;
         if (profile != null) showInputControls(profile);
         else hideInputControls();
@@ -1856,6 +1894,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         menuUp = true;
         applyFrameGenPause();
         if (inputControlsView != null) inputControlsView.releaseHeld();
+        if (touchpadView != null) touchpadView.releaseGestures();
         if (winHandler != null) winHandler.releaseControllers();
         if (touchpadView != null) touchpadView.releasePointerCapture();
     }
@@ -2209,6 +2248,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         touchpadView = new TouchpadView(this, xServer, timeoutHandler, hideControlsRunnable);
         touchpadView.setSensitivity(globalCursorSpeed);
         touchpadView.setFourFingersTapCallback(() -> layer.openMenu());
+        touchpadView.setKeyboardTapCallback(this::showKeyboard);
         View.OnCapturedPointerListener capturedPointerListener = new View.OnCapturedPointerListener() {
         	@Override
             public boolean onCapturedPointer(View view, MotionEvent event) {
@@ -2248,7 +2288,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
         if (shortcut != null) {
             String controlsProfile = shortcut.getExtra("controlsProfile");
-            if (!controlsProfile.isEmpty()) {
+            if (!controlsProfile.isEmpty() && !controlsProfile.equals(TouchscreenGestures.CHOICE)) {
                 ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
                 if (profile != null) showInputControls(profile);
             }
