@@ -176,6 +176,7 @@ private fun TouchscreenMouseSettings() {
             speed, { speed = (it * 20).roundToInt() / 20f }, Modifier.padding(horizontal = 18.dp), range = 0.25f..3f,
             onDone = { prefs.edit().putFloat(TouchscreenGestures.SCROLL_SPEED, speed).apply() },
         )
+        PrefSwitch(prefs, TouchscreenGestures.SHOW_POINTER, "Show mouse pointer")
         PrefSwitch(prefs, TouchscreenGestures.PINCH_ZOOM, "Pinch to zoom", "Sends Ctrl and the mouse wheel")
         PrefSwitch(prefs, TouchscreenGestures.HOLD_RING, "Ring when a hold registers")
         PrefSwitch(prefs, TouchscreenGestures.HOLD_VIBRATE, "Vibrate when a hold registers")

@@ -102,6 +102,7 @@ import com.orion.emu.ingame.PowerGoal;
 import com.orion.emu.widget.ControlsOverlay;
 import com.orion.emu.widget.InputControlsView;
 import com.orion.emu.widget.TouchpadView;
+import com.orion.emu.widget.TouchscreenGestures;
 import com.orion.emu.widget.XServerView;
 import com.orion.emu.winhandler.MouseEventFlags;
 import com.orion.emu.winhandler.WinHandler;
@@ -1383,7 +1384,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 if (!own("orionMouseSpeed").isEmpty()) mouseSpeed = Float.parseFloat(own("orionMouseSpeed"));
                 if (!own("orionZoom").isEmpty()) setZoom(Float.parseFloat(own("orionZoom")));
             } catch (NumberFormatException ignored) {}
-            if (own("orionTouchscreenMouse").equals("1")) applyTouchscreenMouse(true);
+            if (own("controlsProfile").equals(TouchscreenGestures.CHOICE)) applyTouchscreenMouse(true);
         } finally {
             restoringLook = false;
         }
@@ -1404,6 +1405,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             xServer.setRelativeMouseMovement(false);
             xServer.setMouseDisabled(false);
             touchpadView.setTouchscreenMouse(true);
+            if (!preferences.getBoolean(TouchscreenGestures.SHOW_POINTER, true)) xServerView.setCursorVisible(false);
         } else {
             touchpadView.setTouchscreenMouse(false);
             touchpadView.setSimTouchScreen(simTouchBeforeTouchscreen);
@@ -1415,8 +1417,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public void setTouchscreenMouse(boolean on) {
         applyTouchscreenMouse(on);
-        keep("orionTouchscreenMouse", on ? "1" : "0");
-        if (on) keep("controlsProfile", "");
+        // the same setting as the game's "Touch controls"; when switched off, setProfile writes what replaces it
+        if (on) keep("controlsProfile", TouchscreenGestures.CHOICE);
     }
 
     @Override
@@ -2284,7 +2286,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
         if (shortcut != null) {
             String controlsProfile = shortcut.getExtra("controlsProfile");
-            if (!controlsProfile.isEmpty()) {
+            if (!controlsProfile.isEmpty() && !controlsProfile.equals(TouchscreenGestures.CHOICE)) {
                 ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
                 if (profile != null) showInputControls(profile);
             }

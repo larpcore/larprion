@@ -27,6 +27,11 @@ public class TouchscreenGestures {
     public static final String HOLD_RING = "touchmouse_ring";
     public static final String HOLD_VIBRATE = "touchmouse_vibrate";
     public static final String KEYBOARD_TAP = "touchmouse_keyboard_tap";
+    public static final String SHOW_POINTER = "touchmouse_show_pointer";
+
+    /** What a game's "Touch controls" setting holds for this mode, and its number where layouts are listed by id. */
+    public static final String CHOICE = "touchscreen";
+    public static final int CHOICE_ID = -1;
 
     private static final int DOUBLE_TAP_MS = 300;
     private static final int MULTI_TAP_MS = 400;

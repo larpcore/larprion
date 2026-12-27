@@ -17,6 +17,7 @@ import com.orion.emu.core.StringUtils
 import com.orion.emu.fexcore.FEXCorePresetManager
 import com.orion.emu.inputcontrols.InputControlsManager
 import com.orion.emu.midi.MidiManager
+import com.orion.emu.widget.TouchscreenGestures
 import org.json.JSONArray
 
 /** A value that can be stored, with the words it is shown in. */
@@ -80,8 +81,10 @@ class SetupChoices(context: Context, val arm64ec: Boolean) {
     fun soundFonts(): List<Choice> = listOf(Choice("", "Off"), Choice(MidiManager.DEFAULT_SF2_FILE, "Built in")) +
         MidiManager.getSoundFontDir(app).listFiles().orEmpty().map { Choice(it.name, it.name.substringBeforeLast('.')) }
 
-    val controlProfiles: List<Choice> = listOf(Choice("", "None")) +
-        InputControlsManager(app).profiles.map { Choice(it.id.toString(), it.name) }
+    val controlProfiles: List<Choice> = InputControlsManager(app).profiles.map { Choice(it.id.toString(), it.name) }.let { layouts ->
+        val at = layouts.indexOfFirst { it.label == "Virtual Gamepad" }.let { if (it < 0) layouts.size else it + 1 }
+        listOf(Choice("", "None")) + layouts.take(at) + Choice(TouchscreenGestures.CHOICE, "Touchscreen mouse") + layouts.drop(at)
+    }
 
     /** The graphics cards a game can be told it runs on. The file lists some twice; a list keyed by name would crash on them. */
     val cards: List<String> = runCatching {
