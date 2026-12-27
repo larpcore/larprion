@@ -58,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -95,7 +96,9 @@ import com.orion.emu.itch.ItchUpload
 import com.orion.emu.library.LibraryShow
 import com.orion.emu.library.StorageVolumes
 import kotlinx.coroutines.CancellationException
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -391,6 +394,10 @@ private fun ItchBrowseSheet(
     var adult by remember { mutableStateOf(ItchCatalog.adultUnlocked(context)) }
     val signedIn = ItchAccount(context).signedIn()
     var holdFraction by remember { mutableFloatStateOf(0f) }
+    var holding by remember { mutableStateOf(false) }
+    var holdStart by remember { mutableLongStateOf(0L) }
+    var holdDurationMs by remember { mutableLongStateOf(10_000L) }
+    var turnedOff by remember { mutableStateOf(false) }
     val grid = remember(query) { itchScroll.getOrPut(query) { LazyGridState() } }
     val pull = rememberPullToRefreshState()
 
@@ -425,32 +432,51 @@ private fun ItchBrowseSheet(
     }
 
     // No visible 18+ switch: holding the tag pill for ten seconds turns adult content on
-    // (after the same confirmation as before) or, held again, back off. Signed-in accounts only.
+    // (after the same confirmation as before); holding it again for five turns it back off,
+    // and says so. Signed-in accounts only.
     fun adultHold() {
         if (!signedIn) return
         if (adult) {
             ItchAccount(context).setAdult(false)
             adult = false
-            ItchCatalog.open(context, ItchCatalog.state.value.query)
+            ItchCatalog.open(context, ItchCatalog.state.value.query, force = true)
+            turnedOff = true
         } else {
             asking = true
         }
     }
 
+    // Time-based, not move-based, so the hold line creeps smoothly under a still finger.
+    LaunchedEffect(holding) {
+        if (!holding) return@LaunchedEffect
+        val start = holdStart
+        val duration = holdDurationMs
+        while (true) {
+            val elapsed = SystemClock.uptimeMillis() - start
+            holdFraction = (elapsed / duration.toFloat()).coerceIn(0f, 1f)
+            if (elapsed >= duration) break
+            delay(16)
+        }
+    }
+
     val latestAdultHold by rememberUpdatedState({ adultHold() })
     val holdModifier: Modifier = if (signedIn) {
-        Modifier.pointerInput(Unit) {
+        Modifier.pointerInput(adult) {
             val slop = 24.dp.toPx()
+            val durationMs = if (adult) 5_000L else 10_000L
             awaitPointerEventScope {
                 while (true) {
                     val down = awaitPointerEvent(PointerEventPass.Initial).changes
                         .firstOrNull { it.changedToDown() } ?: continue
                     val start = down.uptimeMillis
+                    holdStart = start
+                    holdDurationMs = durationMs
+                    holding = true
                     var last = start
                     var fired = false
                     var done = false
                     while (!done) {
-                        val remaining = 10_000L - (last - start)
+                        val remaining = durationMs - (last - start)
                         val event = if (remaining <= 0) null else withTimeoutOrNull(remaining) {
                             awaitPointerEvent(PointerEventPass.Initial)
                         }
@@ -486,10 +512,10 @@ private fun ItchBrowseSheet(
                             outside -> done = true
                             else -> {
                                 if (fired) change.consume()
-                                holdFraction = ((last - start) / 10_000f).coerceIn(0f, 1f)
                             }
                         }
                     }
+                    holding = false
                     holdFraction = 0f
                 }
             }
@@ -568,6 +594,12 @@ private fun ItchBrowseSheet(
                             }
                             item {
                                 GlassButton(genres.first { it.first == query.genre }.second, tint = if (query.genre.isNotBlank()) Amber else Ink) { picking = "genre" }
+                            }
+                            item {
+                                GlassButton("Refresh", icon = Icons.Sync, enabled = !snapshot.loading) {
+                                    pulled = true
+                                    ItchCatalog.open(context, query, force = true)
+                                }
                             }
                             item {
                                 Box(
@@ -685,6 +717,14 @@ private fun ItchBrowseSheet(
         }
     }
 
+    if (turnedOff) {
+        GlassDialog("18+ content is off", { turnedOff = false }) {
+            Text("Adult games, tags and search results are hidden again.", color = InkSoft, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(16.dp))
+            GlassButton("OK", Modifier.fillMaxWidth()) { turnedOff = false }
+        }
+    }
+
     if (asking) {
         GlassDialog("Show adult content?", { asking = false }) {
             Text("These games are for people 18 and over.", color = InkSoft, style = MaterialTheme.typography.bodyMedium)
@@ -695,6 +735,7 @@ private fun ItchBrowseSheet(
                     ItchAccount(context).setAdult(true)
                     adult = true
                     asking = false
+                    ItchCatalog.open(context, ItchCatalog.state.value.query, force = true)
                 }
             }
         }

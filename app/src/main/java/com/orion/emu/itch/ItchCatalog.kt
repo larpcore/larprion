@@ -383,10 +383,31 @@ object ItchCatalog {
                             in adultTags -> if (adultUnlocked(app)) runCatching { feed(app, session, ItchBrowseQuery(tag = name), next, force) }.getOrDefault(emptyList()) else emptyList()
                             else -> emptyList()
                         }
-                        if (web.isEmpty() && titled.isEmpty() && named.isEmpty() && webError != null) throw webError!!
-                        // without an API page there is no next page: the web search is a single page
-                        exhausted = titled.isEmpty()
-                        titled + web + named
+                        // The anonymous web search hides adult results, but the anonymous tag feeds do
+                        // not, so an 18+ search also scans the adult tag feeds and matches words here.
+                        var adultHasMore = false
+                        val adultScan = if (adultUnlocked(app)) {
+                            val words = query.search.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+                            val found = mutableListOf<ItchGame>()
+                            for ((index, tag) in adultTags.withIndex()) {
+                                val adultQuery = ItchBrowseQuery(tag = tag)
+                                if (index > 0 && (force || !fresh(cacheFile(app, url(adultQuery, next))))) delay(900)
+                                ensureActive()
+                                val batch = runCatching { feed(app, session, adultQuery, next, force) }
+                                    .getOrDefault(emptyList())
+                                if (batch.isNotEmpty()) adultHasMore = true
+                                found += batch.filter { game ->
+                                    words.all { (game.title + " " + game.description).lowercase().contains(it) }
+                                }
+                            }
+                            found
+                        } else {
+                            emptyList()
+                        }
+                        if (web.isEmpty() && titled.isEmpty() && named.isEmpty() && adultScan.isEmpty() && webError != null) throw webError!!
+                        // without an API or adult feed page there is no next page: the web search is a single page
+                        exhausted = titled.isEmpty() && !adultHasMore
+                        titled + web + adultScan + named
                     }
                     ensureActive()
                     rows.forEach { known[it.id] = it }
