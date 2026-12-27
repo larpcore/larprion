@@ -22,6 +22,11 @@ class ItchAccount(context: Context) {
 
     fun signedIn(): Boolean = preferences.contains("secret")
 
+    /** 18+ tags need a signed-in account that turned them on; signing out clears the choice. */
+    fun adultEnabled(): Boolean = signedIn() && preferences.getBoolean("show_adult", false)
+
+    fun setAdult(on: Boolean) = preferences.edit().putBoolean("show_adult", on).apply()
+
     /** A browser sign-in carries only the permissions it asked for, unlike a key from the account settings. */
     fun browserLogin(): Boolean = preferences.getBoolean("browser", false)
 

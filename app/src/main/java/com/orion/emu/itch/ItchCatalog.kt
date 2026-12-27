@@ -63,6 +63,8 @@ object ItchCatalog {
 
     val adultTags = listOf("adult", "nsfw", "erotic", "eroge", "hentai", "porn", "yaoi", "yuri", "futanari", "bdsm", "harem")
 
+    fun adultUnlocked(context: Context): Boolean = ItchAccount(context).adultEnabled()
+
     val sorts = listOf("popular", "newest", "top-rated", "top-sellers", "new-and-popular")
     val prices = listOf("any", "price-free", "on-sale", "store")
     val genres = listOf(
@@ -218,6 +220,9 @@ object ItchCatalog {
     }
 
     fun open(context: Context, query: ItchBrowseQuery = state.value.query, force: Boolean = false, more: Boolean = false) {
+        // a locked 18+ tag is dropped here, so a kept or repeated query cannot bring it back
+        @Suppress("NAME_SHADOWING")
+        val query = if (query.tag in adultTags && !adultUnlocked(context)) query.copy(tag = "") else query
         if (!force && !more) {
             val kept = memory[query]
             if (kept != null && System.currentTimeMillis() - kept.first < FRESH) {
@@ -263,7 +268,8 @@ object ItchCatalog {
                         val name = slug(query.search)
                         val named = when (name) {
                             in genres -> feed(app, session, ItchBrowseQuery(genre = name), next, force)
-                            in tags, in adultTags -> feed(app, session, ItchBrowseQuery(tag = name), next, force)
+                            in tags -> feed(app, session, ItchBrowseQuery(tag = name), next, force)
+                            in adultTags -> if (adultUnlocked(app)) feed(app, session, ItchBrowseQuery(tag = name), next, force) else emptyList()
                             else -> emptyList()
                         }
                         val titled = if (session.canSearch()) ItchApi.search(session, query.search, next) else emptyList()

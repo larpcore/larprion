@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.orion.emu.i18n.Text
+import com.orion.emu.itch.ItchAccount
 import com.orion.emu.itch.ItchApi
 import com.orion.emu.itch.ItchBrowseQuery
 import com.orion.emu.itch.ItchCatalog
@@ -375,7 +376,8 @@ private fun ItchBrowseSheet(
     var picking by remember { mutableStateOf<String?>(null) }
     var pulled by remember { mutableStateOf(false) }
     var arrived by remember { mutableStateOf(false) }
-    var asking by remember { mutableStateOf<String?>(null) }
+    var asking by remember { mutableStateOf(false) }
+    var adult by remember { mutableStateOf(ItchCatalog.adultUnlocked(context)) }
     val grid = remember(query) { itchScroll.getOrPut(query) { LazyGridState() } }
     val pull = rememberPullToRefreshState()
 
@@ -405,9 +407,8 @@ private fun ItchBrowseSheet(
     }
 
     fun useTag(tag: String) {
-        val agreed = context.getSharedPreferences("itch", 0).getBoolean("adult_ok", false)
-        if (tag in ItchCatalog.adultTags && !agreed) asking = tag
-        else show(ItchCatalog.state.value.query.copy(search = "", tag = tag))
+        if (tag in ItchCatalog.adultTags && !adult) return
+        show(ItchCatalog.state.value.query.copy(search = "", tag = tag))
     }
 
     val pick: (ItchGame) -> Unit = { game ->
@@ -452,7 +453,7 @@ private fun ItchBrowseSheet(
                         if (typed.length >= 2) {
                             val hits = ItchCatalog.genres.filter { typed in it }.map { true to it } +
                                 ItchCatalog.tags.filter { typed in it && it !in ItchCatalog.genres }.map { false to it } +
-                                ItchCatalog.adultTags.filter { typed in it }.map { false to it }
+                                (if (adult) ItchCatalog.adultTags.filter { typed in it }.map { false to it } else emptyList())
                             if (hits.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(hits.take(12)) { (genre, name) ->
                                     GlassButton((if (genre) "Category: " else "Tag: ") + itchLabel(name), icon = Icons.Find) {
@@ -483,6 +484,15 @@ private fun ItchBrowseSheet(
                             }
                             item {
                                 GlassButton(if (query.tag.isBlank()) "Any tag" else itchLabel(query.tag), tint = if (query.tag.isNotBlank()) Amber else Ink) { picking = "tag" }
+                            }
+                            if (ItchAccount(context).signedIn()) item {
+                                GlassButton(if (adult) "18+: On" else "18+: Off", tint = if (adult) Amber else Ink) {
+                                    if (adult) {
+                                        ItchAccount(context).setAdult(false)
+                                        adult = false
+                                        ItchCatalog.open(context, ItchCatalog.state.value.query)
+                                    } else asking = true
+                                }
                             }
                         }
                     }
@@ -549,7 +559,8 @@ private fun ItchBrowseSheet(
         if (kind == "tag") {
             var typed by remember { mutableStateOf("") }
             val slug = typed.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-            val listed = (ItchCatalog.adultTags.map { it to "${itchLabel(it)} (18+)" } + ItchCatalog.tags.map { it to itchLabel(it) })
+            val unlocked = if (adult) ItchCatalog.adultTags else emptyList()
+            val listed = (unlocked.map { it to "${itchLabel(it)} (18+)" } + ItchCatalog.tags.map { it to itchLabel(it) })
                 .filter { slug in it.first }
             val choose: (String) -> Unit = {
                 picking = null
@@ -559,7 +570,7 @@ private fun ItchBrowseSheet(
                 GlassField(value = typed, onChange = { typed = it }, hint = "Find or type any itch.io tag", icon = Icons.Find)
                 Spacer(Modifier.height(10.dp))
                 SettingRow("Any tag", onClick = { choose("") })
-                if (slug.isNotEmpty() && ItchCatalog.allowed(slug) && listed.none { it.first == slug }) {
+                if (slug.isNotEmpty() && ItchCatalog.allowed(slug) && (adult || slug !in ItchCatalog.adultTags) && listed.none { it.first == slug }) {
                     SettingRow("Use \"$slug\"", onClick = { choose(slug) })
                 }
                 listed.forEach { (value, label) -> SettingRow(label, onClick = { choose(value) }) }
@@ -583,16 +594,16 @@ private fun ItchBrowseSheet(
         }
     }
 
-    asking?.let { tag ->
-        GlassDialog("Show adult content?", { asking = null }) {
+    if (asking) {
+        GlassDialog("Show adult content?", { asking = false }) {
             Text("These games are for people 18 and over.", color = InkSoft, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(16.dp))
             ButtonRow {
-                GlassButton("Cancel") { asking = null }
+                GlassButton("Cancel") { asking = false }
                 AccentButton("I am 18 or over") {
-                    context.getSharedPreferences("itch", 0).edit().putBoolean("adult_ok", true).apply()
-                    asking = null
-                    show(ItchCatalog.state.value.query.copy(tag = tag))
+                    ItchAccount(context).setAdult(true)
+                    adult = true
+                    asking = false
                 }
             }
         }
@@ -603,6 +614,8 @@ private fun ItchBrowseSheet(
 private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     val context = LocalContext.current
+    val installs by ItchDownloads.installs(context).collectAsState()
+    val installed = installs[remember(game.id) { game.key }]?.finished == true
     val details by produceState(ItchDetails.known(game.id), game.id) {
         if (value == null) value = ItchDetails.cached(context, game)
         if (value == null) {
@@ -622,13 +635,13 @@ private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onCli
         }
         Text(game.title, color = Ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-            if (game.free) "Free" else game.price.ifBlank { "itch.io" },
-            color = if (game.free) Amber else InkSoft,
+            if (installed) "Installed" else if (game.free) "Free" else game.price.ifBlank { "itch.io" },
+            color = if (installed || game.free) Amber else InkSoft,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
         )
         Text(
-            details?.let { (it.genres + it.tags).distinct().take(3).joinToString(" · ") }.orEmpty().ifBlank { " " },
+            details?.let { found -> (found.genres + found.tags).distinct().filter { ItchCatalog.adultUnlocked(context) || ItchCatalog.slug(it) !in ItchCatalog.adultTags }.take(3).joinToString(" · ") }.orEmpty().ifBlank { " " },
             color = InkFaint,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
@@ -648,6 +661,8 @@ private fun ItchDetailsPage(
 ) {
     val context = LocalContext.current
     var loading by remember(game.id) { mutableStateOf(true) }
+    val installs by ItchDownloads.installs(context).collectAsState()
+    val install = installs[game.key]
     val details by produceState<ItchPage?>(ItchDetails.known(game.id), game.id) {
         value = ItchDetails.get(context, game)
         loading = false
@@ -671,14 +686,21 @@ private fun ItchDetailsPage(
                         color = if (game.free) Amber else Ink,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    AccentButton("Install", Modifier.fillMaxWidth(), icon = Icons.Download, onClick = onInstall)
+                    AccentButton(
+                        if (install?.finished != true) "Install" else if (install?.program == null) "Choose game exe" else "Installed · Manage",
+                        Modifier.fillMaxWidth(),
+                        icon = if (install?.finished == true) Icons.Play else Icons.Download,
+                        onClick = onInstall,
+                    )
                     GlassButton(if (game.free) "Open on itch.io" else "Buy on itch.io", Modifier.fillMaxWidth(), icon = Icons.Link) {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     }
                 }
             }
             details?.let { found ->
-                val chips = found.genres.map { true to it } + found.tags.map { false to it }
+                val adult = ItchCatalog.adultUnlocked(context)
+                val chips = (found.genres.map { true to it } + found.tags.map { false to it })
+                    .filter { adult || ItchCatalog.slug(it.second) !in ItchCatalog.adultTags }
                 if (chips.isNotEmpty()) item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(chips) { (genre, name) ->
