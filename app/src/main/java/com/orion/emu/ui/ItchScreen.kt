@@ -73,7 +73,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -466,7 +466,7 @@ private fun ItchBrowseSheet(
                                 done = true
                             } else {
                                 change.consume()
-                                if (change.changedToUpOrCanceled()) done = true
+                                if (!change.pressed) done = true
                             }
                             continue
                         }
@@ -479,7 +479,7 @@ private fun ItchBrowseSheet(
                         val outside = change.position.x !in -slop..(size.width + slop) ||
                             change.position.y !in -slop..(size.height + slop)
                         when {
-                            change.changedToUpOrCanceled() -> {
+                            !change.pressed -> {
                                 if (fired) change.consume()
                                 done = true
                             }
