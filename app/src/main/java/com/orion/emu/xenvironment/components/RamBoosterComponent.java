@@ -9,6 +9,7 @@ import com.orion.emu.container.Shortcut;
 import com.orion.emu.core.AppUtils;
 import com.orion.emu.core.GPUInformation;
 import com.orion.emu.core.RamBooster;
+import com.orion.emu.ingame.GameLayer;
 import com.orion.emu.xenvironment.EnvironmentComponent;
 
 import java.io.BufferedReader;
@@ -26,6 +27,7 @@ public class RamBoosterComponent extends EnvironmentComponent {
     public static final String PROFILE_PRELAUNCH = "prelaunch";
     private final Container container;
     private final Shortcut shortcut;
+    private final GameLayer layer;
     private ScheduledExecutorService executor;
     private final AtomicBoolean isBoosting = new AtomicBoolean(false);
     private volatile boolean stopped = false;
@@ -61,10 +63,17 @@ public class RamBoosterComponent extends EnvironmentComponent {
         }
     }
 
-    public RamBoosterComponent(Container container, Shortcut shortcut) {
+    public RamBoosterComponent(Container container, Shortcut shortcut, GameLayer layer) {
         this.container = container;
         this.shortcut = shortcut;
+        this.layer = layer;
         Log.d(TAG, "Initialized for container: " + container.getName());
+    }
+
+    /** The booster's word as a notice in the game's own glass, like a controller being plugged in; a plain toast only where there is no layer. */
+    private void showNotice(String text) {
+        if (layer != null) layer.notice("RAM Booster", text);
+        else AppUtils.showToast(environment.getContext(), "RAM Booster: " + text);
     }
 
     private boolean isEnabled() {
@@ -386,7 +395,7 @@ public class RamBoosterComponent extends EnvironmentComponent {
         if (stopped) return;
         if (isBoosting.compareAndSet(false, true)) {
             if (isToastEnabled()) {
-                AppUtils.showToast(environment.getContext(), "RAM Booster: Boosting...");
+                showNotice("Boosting...");
             }
 
             ExecutorService boostExecutor = Executors.newSingleThreadExecutor();
@@ -440,14 +449,14 @@ public class RamBoosterComponent extends EnvironmentComponent {
                         saturatedCounter = 0;
                         Log.i(TAG, "Boost Result: Freed " + gainMB + "MB");
                         if (!stopped && isToastEnabled()) {
-                            AppUtils.showToast(environment.getContext(), "RAM Booster: +" + gainMB + "MB");
+                            showNotice("+" + gainMB + " MB freed");
                         }
                     } else {
                         saturatedCounter++;
                         if (saturatedCounter >= 4 || (currentUsage >= 88 && saturatedCounter >= 2)) {
                             saturationBackoff = System.currentTimeMillis() + 300000;
                             if (!stopped && isToastEnabled()) {
-                                AppUtils.showToast(environment.getContext(), "RAM Booster: Max Reached (Saturated)");
+                                showNotice("Max reached");
                             }
                         }
                     }

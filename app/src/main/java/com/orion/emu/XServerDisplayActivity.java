@@ -2189,7 +2189,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         });
 
         // Add RamBooster before the launcher so pre-launch trims start right alongside container startup
-        environment.addComponent(new RamBoosterComponent(container, shortcut));
+        environment.addComponent(new RamBoosterComponent(container, shortcut, layer));
         environment.addComponent(guestProgramLauncherComponent);
 
         // Start all environment components (XServer, Audio, etc.)
