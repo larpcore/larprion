@@ -369,7 +369,7 @@ object ItchCatalog {
                     } else {
                         // The public search page works signed out and with a browser sign-in alike;
                         // the API search (API key only) supplements it and is what pages further.
-                        var webError: Exception? = null
+                        var webError: Throwable? = null
                         val web = runCatching { webSearch(app, session, query, force) }
                             .onFailure { webError = it }.getOrDefault(emptyList())
                         val titled = if (session.canSearch()) runCatching {
