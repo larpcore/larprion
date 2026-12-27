@@ -1383,9 +1383,40 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 if (!own("orionMouseSpeed").isEmpty()) mouseSpeed = Float.parseFloat(own("orionMouseSpeed"));
                 if (!own("orionZoom").isEmpty()) setZoom(Float.parseFloat(own("orionZoom")));
             } catch (NumberFormatException ignored) {}
+            if (own("orionTouchscreenMouse").equals("1")) applyTouchscreenMouse(true);
         } finally {
             restoringLook = false;
         }
+    }
+
+    // "Touchscreen mouse": it needs the absolute pointer, so it sets the mouse settings aside while on and puts them back after
+    private boolean touchscreenMouse, relativeBeforeTouchscreen, mouseDisabledBeforeTouchscreen, simTouchBeforeTouchscreen;
+
+    private void applyTouchscreenMouse(boolean on) {
+        if (on == touchscreenMouse) return;
+        touchscreenMouse = on;
+        if (on) {
+            hideInputControls();
+            relativeBeforeTouchscreen = xServer.isRelativeMouseMovement();
+            mouseDisabledBeforeTouchscreen = xServer.isMouseDisabled();
+            simTouchBeforeTouchscreen = touchpadView.isSimTouchScreen();
+            touchpadView.setSimTouchScreen(false);
+            xServer.setRelativeMouseMovement(false);
+            xServer.setMouseDisabled(false);
+            touchpadView.setTouchscreenMouse(true);
+        } else {
+            touchpadView.setTouchscreenMouse(false);
+            touchpadView.setSimTouchScreen(simTouchBeforeTouchscreen);
+            xServer.setRelativeMouseMovement(relativeBeforeTouchscreen);
+            xServer.setMouseDisabled(mouseDisabledBeforeTouchscreen);
+        }
+    }
+
+    @Override
+    public void setTouchscreenMouse(boolean on) {
+        applyTouchscreenMouse(on);
+        keep("orionTouchscreenMouse", on ? "1" : "0");
+        if (on) keep("controlsProfile", "");
     }
 
     @Override
@@ -1441,11 +1472,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         return new Controls(profiles, current != null ? current.id : null, inputControlsView.isShowTouchscreenControls(),
                 autoHideControls(), ownFlag("orionHaptics", preferences.getBoolean("touchscreen_haptics_enabled", false)),
                 inputControlsView.isDynamicJoysticks(), !xServer.isMouseDisabled(), xServer.isRelativeMouseMovement(), menuByController(),
-                preferences.getBoolean("hide_touch_with_external_input", true), mouseSpeed, phoneRumble(), inputControlsView.isPerformanceMode());
+                preferences.getBoolean("hide_touch_with_external_input", true), mouseSpeed, phoneRumble(), inputControlsView.isPerformanceMode(),
+                touchscreenMouse);
     }
 
     @Override
     public void setProfile(Integer id) {
+        // choosing a layout, or Off, leaves the touchscreen mouse
+        setTouchscreenMouse(false);
         ControlsProfile profile = id != null ? inputControlsManager.getProfile(id) : null;
         if (profile != null) showInputControls(profile);
         else hideInputControls();
@@ -1856,6 +1890,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         menuUp = true;
         applyFrameGenPause();
         if (inputControlsView != null) inputControlsView.releaseHeld();
+        if (touchpadView != null) touchpadView.releaseGestures();
         if (winHandler != null) winHandler.releaseControllers();
         if (touchpadView != null) touchpadView.releasePointerCapture();
     }
@@ -2209,6 +2244,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         touchpadView = new TouchpadView(this, xServer, timeoutHandler, hideControlsRunnable);
         touchpadView.setSensitivity(globalCursorSpeed);
         touchpadView.setFourFingersTapCallback(() -> layer.openMenu());
+        touchpadView.setKeyboardTapCallback(this::showKeyboard);
         View.OnCapturedPointerListener capturedPointerListener = new View.OnCapturedPointerListener() {
         	@Override
             public boolean onCapturedPointer(View view, MotionEvent event) {

@@ -389,11 +389,21 @@ private fun ControlsPage(session: GameSession, actions: MenuActions) {
         version++
     }
     SettingsGroup("Touch layout") {
+        val mouseRow: @Composable () -> Unit = {
+            SettingRow(
+                "Touchscreen mouse", detail = "Tap, hold, drag and pinch as on a Windows tablet", icon = Icons.Pointer,
+                onClick = { then { session.setTouchscreenMouse(true) } },
+                trailing = { if (controls.touchscreenMouse) Icon(Icons.Check, "Chosen", Modifier.size(20.dp), tint = Amber) },
+            )
+        }
         (listOf<Pair<Int?, String>>(null to "Off") + controls.profiles).forEach { (id, name) ->
             SettingRow(name, onClick = { then { session.setProfile(id) } }, trailing = {
-                if (controls.profile == id) Icon(Icons.Check, "Chosen", Modifier.size(20.dp), tint = Amber)
+                if (controls.profile == id && !controls.touchscreenMouse) Icon(Icons.Check, "Chosen", Modifier.size(20.dp), tint = Amber)
             }, icon = Icons.Pad)
+            if (name == "Virtual Gamepad") mouseRow()
         }
+        // without that layout the row still has a place
+        if (controls.profiles.none { it.second == "Virtual Gamepad" }) mouseRow()
         if (controls.profile != null) SettingRow("Edit this layout", onClick = {
             actions.close()
             session.editControls()
@@ -411,8 +421,11 @@ private fun ControlsPage(session: GameSession, actions: MenuActions) {
             SwitchRow("Floating sticks", Icons.Stick, controls.floatingSticks) { then { session.setFloatingSticks(it) } }
         }
         SwitchRow("Game vibration", Icons.Vibrate, controls.phoneRumble, detail = "The game's rumble, felt through this phone") { then { session.setPhoneRumble(it) } }
-        SwitchRow("Touch moves the mouse", Icons.Pointer, controls.touchMouse) { then { session.setTouchMouse(it) } }
-        SwitchRow("Relative mouse", Icons.Mouse, controls.relativeMouse, detail = "For games that turn the camera with the mouse") { then { session.setRelativeMouse(it) } }
+        // the touchscreen mouse decides these two itself while it is on
+        if (!controls.touchscreenMouse) {
+            SwitchRow("Touch moves the mouse", Icons.Pointer, controls.touchMouse) { then { session.setTouchMouse(it) } }
+            SwitchRow("Relative mouse", Icons.Mouse, controls.relativeMouse, detail = "For games that turn the camera with the mouse") { then { session.setRelativeMouse(it) } }
+        }
     }
     SettingsGroup("Controller, keyboard and mouse") {
         SwitchRow(
