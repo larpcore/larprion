@@ -82,6 +82,51 @@ class ItchApiTest {
     }
 
     @Test
+    fun buildsSearchUrlsWithOneFacet() {
+        assertEquals(
+            "https://itch.io/search?q=hollow+knight&facets=p.windows",
+            ItchCatalog.searchUrl(ItchBrowseQuery(search = "hollow knight"))
+        )
+        assertEquals(
+            "https://itch.io/search?q=quest&facets=tg.rpg",
+            ItchCatalog.searchUrl(ItchBrowseQuery(search = "quest", genre = "role-playing"))
+        )
+        assertEquals(
+            "https://itch.io/search?q=celeste&facets=m.free",
+            ItchCatalog.searchUrl(ItchBrowseQuery(search = "celeste", price = "price-free"))
+        )
+        assertEquals(
+            "https://itch.io/search?q=celeste&facets=tg.pixel-art",
+            ItchCatalog.searchUrl(ItchBrowseQuery(search = "celeste", tag = "Pixel Art", price = "price-free"))
+        )
+        assertEquals(
+            "https://itch.io/search?q=celeste&facets=p.windows",
+            ItchCatalog.searchUrl(ItchBrowseQuery(search = "celeste", tag = "Pixel Art"), windowsOnly = true)
+        )
+    }
+
+    @Test
+    fun parsesWebSearchHtmlCells() {
+        val html = """
+            <html><body>
+            <span class="stats_line">1000+ projects match</span>
+            <div dir="auto" data-game_id="216996" class="game_cell has_cover lazy_images"><div class="game_thumb"><a href="https://maddymakesgamesinc.itch.io/celeste" class="thumb_link game_link"><img width="315" data-lazy_src="https://img.itch.zone/cover.png" class="lazy_loaded"/></a></div><div class="game_cell_data"><div class="game_title"><a data-label="game:216996:title" class="title game_link" href="https://maddymakesgamesinc.itch.io/celeste">Celeste &amp; Friends</a></div><div class="game_text" title="Climb the mountain">Climb the mountain</div><div class="game_author"><a href="https://maddymakesgamesinc.itch.io">Maddy Makes Games</a></div></div></div>
+            <div class="game_cell" data-game_id="42"><div class="game_thumb"><a class="thumb_link game_link" href="https://dev.itch.io/loli-dream"><img src="https://img.itch.zone/bad.png"/></a></div><div class="game_cell_data"><div class="game_title"><a href="https://dev.itch.io/loli-dream">Loli Dream</a></div><div class="game_text">Nope</div><div class="game_author"><a href="https://dev.itch.io">Dev</a></div></div></div>
+            </body></html>
+        """.trimIndent()
+
+        val games = ItchCatalog.parseSearchHtml(html)
+        assertEquals(1, games.size)
+        val game = games.first()
+        assertEquals("https://maddymakesgamesinc.itch.io/celeste", game.id)
+        assertEquals("216996", game.itchId)
+        assertEquals("Celeste & Friends", game.title)
+        assertEquals("https://img.itch.zone/cover.png", game.image)
+        assertEquals("Climb the mountain", game.description)
+        assertEquals("Maddy Makes Games", game.developer)
+    }
+
+    @Test
     fun blocksZipSlipAndPicksMainExecutable() {
         val root = Files.createTempDirectory("itch-test").toFile()
         try {

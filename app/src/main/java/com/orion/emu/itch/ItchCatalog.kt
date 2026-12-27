@@ -18,6 +18,7 @@ import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.File
 import java.io.StringReader
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.xml.parsers.DocumentBuilderFactory
@@ -163,6 +164,81 @@ object ItchCatalog {
         return out.values.toList()
     }
 
+    /**
+     * itch.io's public search page as a single-facet URL. Combined facets need a login
+     * on itch.io, so an explicit tag/category/price filter wins over the Windows facet.
+     */
+    fun searchUrl(query: ItchBrowseQuery, windowsOnly: Boolean = false): String {
+        val facet = when {
+            windowsOnly -> "p.windows"
+            query.tag.isNotBlank() -> "tg.${slug(query.tag)}"
+            query.genre == "role-playing" -> "tg.rpg"
+            query.genre.isNotBlank() && query.genre != "other" -> "tg.${query.genre}"
+            query.price == "price-free" -> "m.free"
+            query.price == "store" -> "m.paid"
+            else -> "p.windows"
+        }
+        val text = URLEncoder.encode(query.search.trim(), "UTF-8")
+        return "https://itch.io/search?q=$text&facets=$facet"
+    }
+
+    /** Parses the game cells of itch.io's public search HTML, attribute order aside. */
+    fun parseSearchHtml(html: String): List<ItchGame> {
+        require(html.contains("stats_line") || html.contains("empty_message") || html.contains("game_cell")) {
+            "itch.io did not return search results"
+        }
+
+        fun attribute(tag: String, name: String): String =
+            Regex("""\b$name\s*=\s*["']([^"']*)["']""").find(tag)?.groupValues?.get(1).orEmpty()
+
+        fun unescape(text: String): String {
+            val numeric = Regex("&#(\\d+);")
+            var out = numeric.replace(text) { it.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: it.value }
+            val hex = Regex("&#x([0-9a-fA-F]+);")
+            out = hex.replace(out) { it.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: it.value }
+            return out.replace("&quot;", "\"").replace("&apos;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        }
+
+        fun textOf(fragment: String): String =
+            unescape(fragment.replace(Regex("<[^>]+>"), " ")).replace(Regex("\\s+"), " ").trim()
+
+        val cells = Regex("""<div\b[^>]*\bclass="game_cell\b[^>]*>""").findAll(html).toList()
+        val out = linkedMapOf<String, ItchGame>()
+        for ((index, opening) in cells.withIndex()) {
+            val end = cells.getOrNull(index + 1)?.range?.first ?: html.length
+            val cell = html.substring(opening.range.first, end)
+            val titleSegment = segmentIn(cell, "game_title")
+            val titleLink = Regex("""<a\b([^>]*)>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL).find(titleSegment)
+            val href = attribute(titleLink?.groupValues?.get(1).orEmpty(), "href")
+                .ifBlank { attribute(cell, "href") }
+            val id = runCatching { ItchApi.gameUrl(unescape(href)) }.getOrNull() ?: continue
+            val title = textOf(titleLink?.groupValues?.get(2).orEmpty())
+            if (title.isBlank()) continue
+            val description = textOf(segmentIn(cell, "game_text"))
+            if (!allowed(title + " " + description)) continue
+            val imageTag = Regex("""<img\b([^>]*)>""").find(cell)?.groupValues?.get(1).orEmpty()
+            val image = attribute(imageTag, "data-lazy_src").ifBlank { attribute(imageTag, "src") }
+                .ifBlank { attribute(imageTag, "data-src") }
+            val authorSegment = segmentIn(cell, "game_author")
+            val author = Regex("""<a\b[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+                .find(authorSegment)?.let { textOf(it.groupValues[1]) }.orEmpty()
+            out[id] = ItchGame(
+                id = id,
+                title = title,
+                image = unescape(image),
+                itchId = attribute(opening.value, "data-game_id"),
+                description = description,
+                developer = author,
+            )
+        }
+        return out.values.toList()
+    }
+
+    private fun segmentIn(html: String, className: String): String =
+        Regex("""<div\b[^>]*\bclass="$className"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1).orEmpty()
+
     private fun Element.textOf(tag: String): String {
         val nodes = getElementsByTagName(tag)
         if (nodes.length == 0) return ""
@@ -194,7 +270,11 @@ object ItchCatalog {
             sections.values.flatten().forEach { known[it.id] = it }
             return ItchCatalogSnapshot(query = query, sections = sections)
         }
-        val games = if (query.search.isBlank()) read(cacheFile(context, url(query, 1))).orEmpty() else emptyList()
+        val games = if (query.search.isBlank()) {
+            read(cacheFile(context, url(query, 1))).orEmpty()
+        } else {
+            read(cacheFile(context, searchUrl(query))).orEmpty()
+        }
         games.forEach { known[it.id] = it }
         return ItchCatalogSnapshot(query = query, games = games, page = if (games.isEmpty()) 0 else 1)
     }
@@ -204,6 +284,29 @@ object ItchCatalog {
         val file = cacheFile(context, url)
         if (!force && fresh(file)) read(file)?.let { return it }
         val result = parseRss(session.pageGet(url))
+        file.parentFile?.mkdirs()
+        val part = File(file.path + ".part")
+        part.writeText(JSONArray().apply { result.forEach { put(it.toJson()) } }.toString())
+        file.delete()
+        part.renameTo(file)
+        return result
+    }
+
+    /** The public search page (single page, no paging); an unknown facet 404s, so fall back to Windows-only. */
+    private fun webSearch(context: Context, session: ItchSession, query: ItchBrowseQuery, force: Boolean): List<ItchGame> {
+        val url = searchUrl(query)
+        val file = cacheFile(context, url)
+        if (!force && fresh(file)) read(file)?.let { return it }
+        val html = try {
+            session.pageGet(url)
+        } catch (error: ItchHttpException) {
+            if (error.status == 404 && url != searchUrl(query, windowsOnly = true)) {
+                session.pageGet(searchUrl(query, windowsOnly = true))
+            } else {
+                throw error
+            }
+        }
+        val result = parseSearchHtml(html)
         file.parentFile?.mkdirs()
         val part = File(file.path + ".part")
         part.writeText(JSONArray().apply { result.forEach { put(it.toJson()) } }.toString())
@@ -259,37 +362,31 @@ object ItchCatalog {
                         }
                     }
                 } else {
-                    val filtered = query.price != "any" || query.genre.isNotBlank() || query.tag.isNotBlank() || query.sort != "popular"
                     var last = next
                     var exhausted = false
                     val rows = if (query.search.isBlank()) {
                         feed(app, session, query, next, force).also { exhausted = it.isEmpty() }
-                    } else if (!filtered && (session.canSearch() || slug(query.search) in genres + tags + adultTags)) {
+                    } else {
+                        // The public search page works signed out and with a browser sign-in alike;
+                        // the API search (API key only) supplements it and is what pages further.
+                        var webError: Exception? = null
+                        val web = runCatching { webSearch(app, session, query, force) }
+                            .onFailure { webError = it }.getOrDefault(emptyList())
+                        val titled = if (session.canSearch()) runCatching {
+                            ItchApi.search(session, query.search, next)
+                                .filter { allowed(it.title + " " + it.description) }
+                        }.getOrDefault(emptyList()) else emptyList()
                         val name = slug(query.search)
                         val named = when (name) {
-                            in genres -> feed(app, session, ItchBrowseQuery(genre = name), next, force)
-                            in tags -> feed(app, session, ItchBrowseQuery(tag = name), next, force)
-                            in adultTags -> if (adultUnlocked(app)) feed(app, session, ItchBrowseQuery(tag = name), next, force) else emptyList()
+                            in genres -> runCatching { feed(app, session, ItchBrowseQuery(genre = name), next, force) }.getOrDefault(emptyList())
+                            in tags -> runCatching { feed(app, session, ItchBrowseQuery(tag = name), next, force) }.getOrDefault(emptyList())
+                            in adultTags -> if (adultUnlocked(app)) runCatching { feed(app, session, ItchBrowseQuery(tag = name), next, force) }.getOrDefault(emptyList()) else emptyList()
                             else -> emptyList()
                         }
-                        val titled = if (session.canSearch()) ItchApi.search(session, query.search, next) else emptyList()
-                        (titled.filter { allowed(it.title + " " + it.description) } + named).also { exhausted = it.isEmpty() }
-                    } else {
-                        // itch.io cannot search inside a filter, so read its pages and match them here
-                        val found = mutableListOf<ItchGame>()
-                        val words = query.search.lowercase().split(" ").filter { it.isNotBlank() }
-                        for (n in next until next + 4) {
-                            if (n > next) delay(900)
-                            ensureActive()
-                            val batch = feed(app, session, query.copy(search = ""), n, force)
-                            last = n
-                            if (batch.isEmpty()) {
-                                exhausted = true
-                                break
-                            }
-                            found += batch.filter { g -> words.all { (g.title + " " + g.description).lowercase().contains(it) } }
-                        }
-                        found
+                        if (web.isEmpty() && titled.isEmpty() && named.isEmpty() && webError != null) throw webError!!
+                        // without an API page there is no next page: the web search is a single page
+                        exhausted = titled.isEmpty()
+                        titled + web + named
                     }
                     ensureActive()
                     rows.forEach { known[it.id] = it }
