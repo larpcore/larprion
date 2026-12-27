@@ -596,12 +596,6 @@ private fun ItchBrowseSheet(
                                 GlassButton(genres.first { it.first == query.genre }.second, tint = if (query.genre.isNotBlank()) Amber else Ink) { picking = "genre" }
                             }
                             item {
-                                GlassButton("Refresh", icon = Icons.Sync, enabled = !snapshot.loading) {
-                                    pulled = true
-                                    ItchCatalog.open(context, query, force = true)
-                                }
-                            }
-                            item {
                                 Box(
                                     holdModifier.drawWithContent {
                                         drawContent()
