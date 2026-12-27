@@ -2062,7 +2062,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             guestProgramLauncherComponent.setContainer(this.container);
             guestProgramLauncherComponent.setWineInfo(this.wineInfo);
 
-            String guestExecutable = "wine explorer /desktop=shell," + xServer.screenInfo + " " + getWineStartCommand();
+            String guestExecutable = "wine " + runAsAdminPrefix() + "explorer /desktop=shell," + xServer.screenInfo + " " + getWineStartCommand();
 
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
@@ -2834,6 +2834,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             FileUtils.copy(srcFile, dstFile);
         }
    }
+
+    /** "runadmin.exe " when this session is set to run as administrator, so that everything in it inherits elevation. */
+    private String runAsAdminPrefix() {
+        String enabled = container.getExtra("runAsAdmin", "0");
+        if (shortcut != null) enabled = shortcut.getExtra("runAsAdmin", enabled);
+        if (!enabled.equals("1")) return "";
+
+        File launcher = new File(container.getRootDir(), ".wine/drive_c/windows/runadmin.exe");
+        FileUtils.copy(this, "runadmin.exe", launcher);
+        // without the launcher the session still starts, just not through it
+        if (!launcher.isFile()) {
+            Log.w("XServerDisplayActivity", "runadmin.exe is missing from the assets");
+            return "";
+        }
+        return "runadmin.exe ";
+    }
 
     private String getWineStartCommand() {
         // Initialize overrideEnvVars if not already done

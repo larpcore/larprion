@@ -173,6 +173,7 @@ private object O {
     val language = Option("lc_all")
     val services = Option("startupSelection", fallback = "1")
     val blockNetwork = Option("blockNetwork", fallback = "0")
+    val runAsAdmin = Option("runAsAdmin", fallback = "0")
     val mouseWarp = Option("mouseWarp", fallback = "disable")
     val desktop = Option("desktopTheme", fallback = "LIGHT,IMAGE,#0277bd")
     val drives = Option("drives")
@@ -1171,6 +1172,7 @@ private fun SetupEditor.WineSection(model: LibraryViewModel, host: Host) {
             icon = Icons.Lines,
         )
         Switch("No network", O.blockNetwork, "Games see no connection", icon = Icons.NoNetwork)
+        Switch("Run as administrator", O.runAsAdmin, "Every program starts with administrator rights", icon = Icons.Cpu)
         if (!setup.isGame) Pick("Mouse warping", O.mouseWarp, values("disable" to "Off", "enable" to "When a game asks", "force" to "Always"), icon = Icons.Mouse)
     }
     if (!setup.isGame) DesktopGroup(model, host)
