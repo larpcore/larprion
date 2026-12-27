@@ -926,7 +926,7 @@ private fun SetupEditor.ProcessorSection() {
                 ),
                 icon = Icons.Gauge,
             )
-            Switch("Show RAM Booster notifications", O.ramBoosterToast, "Show toast alerts while boosting", icon = Icons.Bell)
+            Switch("Show RAM Booster notifications", O.ramBoosterToast, "Show notices while boosting", icon = Icons.Bell)
         }
     }
 }
