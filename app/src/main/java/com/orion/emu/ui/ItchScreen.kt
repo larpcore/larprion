@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,15 +57,24 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +97,7 @@ import com.orion.emu.library.StorageVolumes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -378,6 +389,8 @@ private fun ItchBrowseSheet(
     var arrived by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     var adult by remember { mutableStateOf(ItchCatalog.adultUnlocked(context)) }
+    val signedIn = ItchAccount(context).signedIn()
+    var holdFraction by remember { mutableFloatStateOf(0f) }
     val grid = remember(query) { itchScroll.getOrPut(query) { LazyGridState() } }
     val pull = rememberPullToRefreshState()
 
@@ -409,6 +422,80 @@ private fun ItchBrowseSheet(
     fun useTag(tag: String) {
         if (tag in ItchCatalog.adultTags && !adult) return
         show(ItchCatalog.state.value.query.copy(search = "", tag = tag))
+    }
+
+    // No visible 18+ switch: holding the tag pill for ten seconds turns adult content on
+    // (after the same confirmation as before) or, held again, back off. Signed-in accounts only.
+    fun adultHold() {
+        if (!signedIn) return
+        if (adult) {
+            ItchAccount(context).setAdult(false)
+            adult = false
+            ItchCatalog.open(context, ItchCatalog.state.value.query)
+        } else {
+            asking = true
+        }
+    }
+
+    val latestAdultHold by rememberUpdatedState({ adultHold() })
+    val holdModifier: Modifier = if (signedIn) {
+        Modifier.pointerInput(Unit) {
+            val slop = 24.dp.toPx()
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitPointerEvent(PointerEventPass.Initial).changes
+                        .firstOrNull { it.changedToDown() } ?: continue
+                    val start = down.uptimeMillis
+                    var last = start
+                    var fired = false
+                    var done = false
+                    while (!done) {
+                        val remaining = 10_000L - (last - start)
+                        val event = if (remaining <= 0) null else withTimeoutOrNull(remaining) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                        }
+                        if (event == null) {
+                            if (!fired) {
+                                fired = true
+                                holdFraction = 1f
+                                latestAdultHold()
+                            }
+                            val waited = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = waited.changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                done = true
+                            } else {
+                                change.consume()
+                                if (change.changedToUpOrCanceled()) done = true
+                            }
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            done = true
+                            break
+                        }
+                        last = change.uptimeMillis
+                        val outside = change.position.x !in -slop..(size.width + slop) ||
+                            change.position.y !in -slop..(size.height + slop)
+                        when {
+                            change.changedToUpOrCanceled() -> {
+                                if (fired) change.consume()
+                                done = true
+                            }
+                            outside -> done = true
+                            else -> {
+                                if (fired) change.consume()
+                                holdFraction = ((last - start) / 10_000f).coerceIn(0f, 1f)
+                            }
+                        }
+                    }
+                    holdFraction = 0f
+                }
+            }
+        }
+    } else {
+        Modifier
     }
 
     val pick: (ItchGame) -> Unit = { game ->
@@ -483,15 +570,19 @@ private fun ItchBrowseSheet(
                                 GlassButton(genres.first { it.first == query.genre }.second, tint = if (query.genre.isNotBlank()) Amber else Ink) { picking = "genre" }
                             }
                             item {
-                                GlassButton(if (query.tag.isBlank()) "Any tag" else itchLabel(query.tag), tint = if (query.tag.isNotBlank()) Amber else Ink) { picking = "tag" }
-                            }
-                            if (ItchAccount(context).signedIn()) item {
-                                GlassButton(if (adult) "18+: On" else "18+: Off", tint = if (adult) Amber else Ink) {
-                                    if (adult) {
-                                        ItchAccount(context).setAdult(false)
-                                        adult = false
-                                        ItchCatalog.open(context, ItchCatalog.state.value.query)
-                                    } else asking = true
+                                Box(
+                                    holdModifier.drawWithContent {
+                                        drawContent()
+                                        if (holdFraction > 0f) {
+                                            drawRect(
+                                                Amber.copy(alpha = 0.6f),
+                                                topLeft = Offset(0f, size.height - 3.dp.toPx()),
+                                                size = Size(size.width * holdFraction, 3.dp.toPx()),
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    GlassButton(if (query.tag.isBlank()) "Any tag" else itchLabel(query.tag), tint = if (query.tag.isNotBlank()) Amber else Ink) { picking = "tag" }
                                 }
                             }
                         }
