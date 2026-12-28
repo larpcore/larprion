@@ -28,6 +28,7 @@ import android.content.Intent;
 import com.orion.emu.steam.SteamLaunchWatch;
 import com.orion.emu.steam.SteamPlay;
 import com.orion.emu.ui.LibraryActivity;
+import com.orion.emu.ui.Pad;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -2591,7 +2592,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         // while the menu is up, sticks and wheels move through it
-        if (layer != null && layer.getMenuOpen()) return super.dispatchGenericMotionEvent(event);
+        if (layer != null && layer.getMenuOpen()) {
+            int code = Pad.INSTANCE.stickKey(event);
+            if (code != 0) {
+                dispatchKeyEvent(new KeyEvent(event.getDownTime(), event.getEventTime(), KeyEvent.ACTION_DOWN, code, 0, 0, event.getDeviceId(), 0, 0, event.getSource()));
+                return true;
+            }
+            return super.dispatchGenericMotionEvent(event);
+        }
 
         if (inputControlsView != null && (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) || isPadPushed(event))) inputControlsView.onExternalInput();
 

@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -102,6 +103,46 @@ object Pad {
     /** Whether the key is one that moves the focus or presses what has it. */
     fun steers(key: Int) = key in steering
 
+    private var stickCode = 0
+    private var stickLastEmit = 0L
+
+    fun resetStick() {
+        stickCode = 0
+    }
+
+    /**
+     * The left stick as cross keys, for menus: an analog stick never becomes a key event by itself, so without
+     * this only the hat works. One step per tilt (with a slow repeat while held), again when it re-centres.
+     */
+    fun stickKey(event: MotionEvent): Int {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) && !event.isFromSource(InputDevice.SOURCE_GAMEPAD)) return 0
+        val x = event.getAxisValue(MotionEvent.AXIS_X)
+        val y = event.getAxisValue(MotionEvent.AXIS_Y)
+        val ax = kotlin.math.abs(x)
+        val ay = kotlin.math.abs(y)
+        val most = maxOf(ax, ay)
+        if (most < 0.35f) {
+            stickCode = 0
+            return 0
+        }
+        val code = if (ax > ay) {
+            if (x > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        } else {
+            if (y > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
+        }
+        if (code != stickCode) {
+            if (most < 0.55f) return 0
+            stickCode = code
+            stickLastEmit = event.eventTime
+            return code
+        }
+        if (event.eventTime - stickLastEmit >= 350) {
+            stickLastEmit = event.eventTime
+            return code
+        }
+        return 0
+    }
+
     /** True when the event is dealt with here. [canGoBack] says whether B has anywhere to lead. */
     fun key(event: KeyEvent, model: LibraryViewModel, canGoBack: Boolean): Boolean {
         if (!isPadKey(event)) return false
@@ -112,7 +153,7 @@ object Pad {
         val code = event.keyCode
         // the first press, and one with nothing focused, only shows where the focus starts: Android's own choice
         // when the app opens is whatever stands first, which sideways is the dock
-        if (code in steering && (arriving || !anyFocus)) {
+        if (code in steering && (arriving || (!anyFocus && !(page?.focused ?: false)))) {
             if (pressed) page?.enter()
             return true
         }

@@ -18,6 +18,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -701,6 +702,12 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
                     Spacer(Modifier.height(10.dp))
                 }
                 val pad = remember { PadScope() }
+                // a dialog is its own window: the page behind it loses focus, so the dialog's scope is the page definer-wise
+                DisposableEffect(pad) {
+                    val previous = Pad.page
+                    Pad.page = pad
+                    onDispose { Pad.page = previous }
+                }
                 LaunchedEffect(Pad.active) {
                     if (Pad.active) {
                         delay(150)
