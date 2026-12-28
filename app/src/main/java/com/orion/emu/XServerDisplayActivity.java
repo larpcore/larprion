@@ -1830,7 +1830,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
     @Override
     public void showKeyboard() {
-        AppUtils.showKeyboard(this);
+        // with a controller in use the pad's own keyboard answers, and its keys go to the game as pressed keys
+        if (Pad.INSTANCE.getActive() && layer != null) layer.showPadKeyboard();
+        else AppUtils.showKeyboard(this);
     }
 
     @Override

@@ -462,10 +462,11 @@ private val LocalToggleFocusable = staticCompositionLocalOf { true }
 
 @Composable
 fun Toggle(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    val toggleFocusable = LocalToggleFocusable.current
     val view = LocalView.current
     val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "knob")
     val track by animateColorAsState(if (checked) LocalTheme.current.accentColor.darkened(0.08f) else Color(0x33FFFFFF), label = "track")
-    Box(modifier.size(46.dp, 28.dp).focusProperties { canFocus = LocalToggleFocusable.current }.pressable(scale = 0.94f, role = Role.Switch) {
+    Box(modifier.size(46.dp, 28.dp).focusProperties { canFocus = toggleFocusable }.pressable(scale = 0.94f, role = Role.Switch) {
         Feel.play(view, if (checked) Feel.Cue.OFF else Feel.Cue.ON)
         onChange(!checked)
     }.clip(CircleShape).background(track)) {

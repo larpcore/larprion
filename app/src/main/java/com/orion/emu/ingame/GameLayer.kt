@@ -1,7 +1,10 @@
 package com.orion.emu.ingame
 
+import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
 import com.orion.emu.ui.Pad
+import com.orion.emu.ui.PadKeyboardDialog
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -87,6 +90,7 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
     private val waiting = ArrayDeque<News>()
     private class Message(val title: String, val text: String, val button: String, val done: () -> Unit)
     private var message by mutableStateOf<Message?>(null)
+    private var padKeyboard by mutableStateOf(false)
     private var newsApp = 0
 
     val menuOpen: Boolean get() = menuShown.targetState
@@ -168,6 +172,36 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
         if (!menuOpen) return
         menuShown.targetState = false
         session.menuClosed()
+    }
+
+    /** The controller's keyboard over the game: its keys go to the game as ordinary pressed keys. */
+    fun showPadKeyboard() = onMain {
+        padKeyboard = true
+        view.visibility = View.VISIBLE
+    }
+
+    private fun sendPadKey(code: Int, shift: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        val meta = if (shift) KeyEvent.META_SHIFT_ON else 0
+        activity.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta, -1, 0, 0, InputDevice.SOURCE_KEYBOARD))
+        activity.dispatchKeyEvent(KeyEvent(now, now + 1, KeyEvent.ACTION_UP, code, 0, meta, -1, 0, 0, InputDevice.SOURCE_KEYBOARD))
+    }
+
+    private fun sendPadChar(c: Char) {
+        when (c) {
+            in 'a'..'z' -> sendPadKey(KeyEvent.KEYCODE_A + (c - 'a'))
+            in 'A'..'Z' -> sendPadKey(KeyEvent.KEYCODE_A + (c - 'A'), shift = true)
+            in '0'..'9' -> sendPadKey(KeyEvent.KEYCODE_0 + (c - '0'))
+            ' ' -> sendPadKey(KeyEvent.KEYCODE_SPACE)
+            ',' -> sendPadKey(KeyEvent.KEYCODE_COMMA)
+            '.' -> sendPadKey(KeyEvent.KEYCODE_PERIOD)
+            '-' -> sendPadKey(KeyEvent.KEYCODE_MINUS)
+            '_' -> sendPadKey(KeyEvent.KEYCODE_MINUS, shift = true)
+            '/' -> sendPadKey(KeyEvent.KEYCODE_SLASH)
+            '@' -> sendPadKey(KeyEvent.KEYCODE_AT)
+            ':' -> sendPadKey(KeyEvent.KEYCODE_SEMICOLON, shift = true)
+            '\'' -> sendPadKey(KeyEvent.KEYCODE_APOSTROPHE)
+        }
     }
 
     /** The back key: leaves a page, closes the menu, or opens it. */
@@ -255,7 +289,7 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
     @Composable
     private fun Content() {
         val idle = !launchShown.currentState && !launchShown.targetState && !menuShown.currentState && !menuShown.targetState &&
-            !newsShown.currentState && !newsShown.targetState && message == null
+            !newsShown.currentState && !newsShown.targetState && message == null && !padKeyboard
         LaunchedEffect(idle) { if (idle && launch == null) view.visibility = View.GONE }
         Box(Modifier.fillMaxSize()) {
             AnimatedVisibility(launchShown, enter = fadeIn(tween(180)), exit = fadeOut(tween(450))) {
@@ -282,6 +316,12 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
                 GameMenu(session, page, current, MenuActions(close = ::closeMenu, open = { page = it }, hud = ::changeHud), menuPad, clearOfHud(hudAt))
             }
         }
+        if (padKeyboard) PadKeyboardDialog(
+            onInput = { text -> text.forEach(::sendPadChar) },
+            onBackspace = { sendPadKey(KeyEvent.KEYCODE_DEL) },
+            onClose = { padKeyboard = false },
+            onDone = { sendPadKey(KeyEvent.KEYCODE_ENTER); padKeyboard = false },
+        )
         message?.let { shown ->
             GlassDialog(shown.title, onDismiss = {}) {
                 Text(shown.text, Modifier.padding(horizontal = 8.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium)
