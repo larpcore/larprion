@@ -182,6 +182,7 @@ private object O {
 
     val arguments = Option("execArgs")
     val tell = Option("tellResolution", fallback = "1")
+    val fake = Option("fakeResolution")
     val controls = Option("controlsProfile")
     val touchScreen = Option("simTouchScreen", fallback = "0")
     val relative = Option("relativeMouse", fallback = "1")
@@ -497,6 +498,24 @@ private fun SetupEditor.DisplaySection(model: LibraryViewModel) {
         if (customOpen) CustomSizeDialog(panel, saved, { customOpen = false }) { typed ->
             customOpen = false
             this@DisplaySection.set(O.screen, typed)
+        }
+        if (setup.isGame) {
+            var fakeCustomOpen by remember { mutableStateOf(false) }
+            val fakeSaved = this@DisplaySection[O.fake]
+            val fakeSizes = (listOf("1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160", "800x600", "1024x768", "1280x800", "1366x768", "640x480") +
+                fakeSaved.takeIf { it.isNotEmpty() }).filterNotNull().distinct()
+            Pick(
+                "Fake resolution", O.fake,
+                listOf(Choice("", "Off")) + fakeSizes.map { Choice(it, resolutionText(it)) } + Choice(SIZE_CUSTOM_VALUE, "Custom"),
+                detail = "The game is told this size; the screen stays as set in Resolution",
+                label = { value -> if (value.isEmpty()) "Off" else resolutionText(value) },
+                onCustom = { fakeCustomOpen = true },
+                icon = Icons.Frame,
+            )
+            if (fakeCustomOpen) CustomSizeDialog(panel, fakeSaved, { fakeCustomOpen = false }) { typed ->
+                fakeCustomOpen = false
+                this@DisplaySection.set(O.fake, typed)
+            }
         }
         Switch("Stretch to the screen", O.stretch, "Fills the screen even when the shapes differ", icon = Icons.Stretch)
         Pick("Scaling", O.filter, values("linear" to "Smooth", "nearest" to "Sharp pixels"), icon = Icons.Pixels)

@@ -642,6 +642,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         inputControlsManager = new InputControlsManager(this);
         screenSize = DeviceScreen.INSTANCE.resolve(this, screenSize);
         xServer = new XServer(new ScreenInfo(screenSize), this.displayConfig);
+        // A shortcut may tell its game a fake resolution; the screen itself stays at the resolved size
+        if (shortcut != null) {
+            String fake = shortcut.getExtra("fakeResolution", "").trim();
+            if (!fake.isEmpty()) {
+                try {
+                    String[] parts = fake.toLowerCase().split("x");
+                    xServer.screenInfo.setReportedSize(Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim()));
+                } catch (Exception ignored) {}
+            }
+        }
         xServer.setWinHandler(winHandler);
 
         boolean[] winStarted = {false};
@@ -2905,7 +2915,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             // an engine that takes a size on its command line starts at the one set here
             String sizeArgs = shortcut.getExtra("tellResolution", "1").equals("0") ? "" : GameEngine.launchArguments(
                     shortcut.path, container.getDrives() + "C:" + new File(container.getRootDir(), ".wine/drive_c").getPath(),
-                    execArgs, xServer.screenInfo.width, xServer.screenInfo.height);
+                    execArgs, xServer.screenInfo.reportedWidth, xServer.screenInfo.reportedHeight);
             execArgs = !execArgs.isEmpty() ? " " + execArgs : "";
             if (!sizeArgs.isEmpty()) {
                 Log.i("XServerDisplayActivity", "Size arguments: " + sizeArgs);

@@ -963,6 +963,7 @@ class GameLibrary(context: Context) {
         base["rumbleIntensity"] = "100"
         base["rumbleMotors"] = "both"
         base["tellResolution"] = "1"
+        base["fakeResolution"] = ""
         base["orionOverlay"] = overlayByDefault(container)
         val values = LinkedHashMap(base)
         for (field in base.keys) {
@@ -1515,7 +1516,7 @@ class GameLibrary(context: Context) {
         val COMBINED = setOf("eglConfig", "graphicsDriverConfig", "bcnConfig", "wincomponents", "logConfig")
         val CONTAINER_ONLY = setOf("name", "cpuListWoW64", "drives", "desktopTheme", "mouseWarp", "wineVersion")
         val OVERRIDES = listOf(
-            "screenSize", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution",
+            "screenSize", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution", "fakeResolution",
             "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "microphone", "emulator", "fexcoreVersion",
             "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
             "envVars", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
