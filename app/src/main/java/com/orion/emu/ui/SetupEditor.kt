@@ -3,8 +3,7 @@ package com.orion.emu.ui
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
@@ -155,7 +156,6 @@ fun SetupEditor.PickFromMany(title: String, option: Option, from: List<Choice>, 
 }
 
 /** The processor cores something may run on; at least one stays chosen. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SetupEditor.Cores(title: String, option: Option, detail: String? = null, icon: ImageVector? = null) {  // sets no variable: the cores go to the process's affinity
     fun chosen() = this[option].split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 0 until choices.processors }.toSortedSet()
@@ -164,32 +164,67 @@ fun SetupEditor.Cores(title: String, option: Option, detail: String? = null, ico
         dialog = {
             GlassDialog(title, ::close, actions = { ButtonRow { AccentButton("Done", onClick = ::close) } }) {
                 val active = chosen()
-                if (choices.performanceCpuList.isNotEmpty() && choices.performanceCpuList != choices.allCpuList) {
-                    FlowRow(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val perfSelected = active.joinToString(",") == choices.performanceCpuList
-                        val allSelected = active.size >= choices.processors
-                        GlassButton("Performance cores", icon = if (perfSelected) Icons.Check else Icons.Bolt, tint = if (perfSelected) Amber else InkSoft) {
+                // fixed cells, never a flow: toggling a core must not move any other chip
+                val hasPresets = choices.performanceCpuList.isNotEmpty() && choices.performanceCpuList != choices.allCpuList
+                if (hasPresets) {
+                    val perfSelected = active.joinToString(",") == choices.performanceCpuList
+                    val allSelected = active.size >= choices.processors
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CorePreset("Performance cores", if (perfSelected) Icons.Check else Icons.Bolt, perfSelected, Modifier.weight(1f)) {
                             set(option, choices.performanceCpuList)
                         }
-                        GlassButton("All cores", icon = if (allSelected) Icons.Check else null, tint = if (allSelected) Amber else InkSoft) {
+                        CorePreset("All cores", if (allSelected) Icons.Check else Icons.Cpu, allSelected, Modifier.weight(1f)) {
                             set(option, choices.allCpuList)
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
-                FlowRow(Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(choices.processors) { core ->
-                        val on = core in active
-                        val speed = choices.coreSpeeds.getOrNull(core)
-                        GlassButton(if (speed != null) "$core · $speed GHz" else "Core $core", icon = if (on) Icons.Check else null, tint = if (on) Amber else InkSoft) {
-                            val next = chosen().apply { if (on) remove(core) else add(core) }
-                            if (next.isNotEmpty()) set(option, next.joinToString(","))
+                (0 until choices.processors).chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { core ->
+                            val on = core in active
+                            val speed = choices.coreSpeeds.getOrNull(core)
+                            CoreTile(core, speed, on, Modifier.weight(1f)) {
+                                val next = chosen().apply { if (on) remove(core) else add(core) }
+                                if (next.isNotEmpty()) set(option, next.joinToString(","))
+                            }
                         }
+                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
+                    Spacer(Modifier.height(10.dp))
                 }
             }
         }
     })
+}
+
+/** A core in the picker: fixed height and a tick slot that is always there, so nothing shifts when it is ticked. */
+@Composable
+private fun CoreTile(core: Int, speed: String?, on: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) {
+    val tint = if (on) Amber else InkSoft
+    Row(
+        modifier.height(44.dp).pressable { toggle() }.glass(CircleShape).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(17.dp), contentAlignment = Alignment.Center) {
+            if (on) Icon(Icons.Check, "Chosen", Modifier.size(17.dp), tint = Amber)
+        }
+        Text(if (speed != null) "$core · $speed GHz" else "Core $core", color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
+
+/** A core preset in the picker: half the dialog wide, whatever is chosen. */
+@Composable
+private fun CorePreset(label: String, icon: ImageVector, chosen: Boolean, modifier: Modifier = Modifier, pick: () -> Unit) {
+    val tint = if (chosen) Amber else InkSoft
+    Row(
+        modifier.height(44.dp).pressable { pick() }.glass(CircleShape).padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(17.dp), tint = tint)
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = tint, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+    }
 }
 
 /** Vulkan extensions kept from games: the ticked ones are hidden. */

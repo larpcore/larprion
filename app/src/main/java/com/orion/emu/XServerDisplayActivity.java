@@ -222,6 +222,35 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         return count == 0 ? "" : count + ":" + cores;
     }
 
+    /**
+     * Host cores in the order WINE_CPU_TOPOLOGY numbers them (virtual core i is host core [i]), set only when
+     * Orion itself synced the topology; empty otherwise. With the topology synced, Wine packs the picked cores
+     * to 0..n-1 (2-7 arrives as 0-5), so every mask crossing into Wine is packed, and every mask coming back
+     * is unpacked to the host core it was picked as.
+     */
+    private int[] topologyHostCores = new int[0];
+
+    /** Host mask -> the packed mask Wine/governing guest code speaks; identity when the topology is not synced. */
+    private int toGuestMask(int hostMask) {
+        if (topologyHostCores.length == 0) return hostMask;
+        int guest = 0;
+        for (int i = 0; i < topologyHostCores.length; i++) {
+            if ((hostMask & (1 << topologyHostCores[i])) != 0) guest |= (1 << i);
+        }
+        return guest;
+    }
+
+    /** Packed mask from Wine -> the host mask it was picked as; identity when not synced, or when Wine clearly did not pack (bits past the virtual count). */
+    private int toHostMask(int guestMask) {
+        if (topologyHostCores.length == 0) return guestMask;
+        if ((guestMask >>> topologyHostCores.length) != 0) return guestMask;
+        int host = 0;
+        for (int i = 0; i < topologyHostCores.length; i++) {
+            if ((guestMask & (1 << i)) != 0) host |= (1 << topologyHostCores[i]);
+        }
+        return host;
+    }
+
     private short taskAffinityMask = 0;
     private short taskAffinityMaskWoW64 = 0;
     private boolean cursorLock; // Flag to track if pointer capture was requested
@@ -1837,7 +1866,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                         handler.removeCallbacks(processesWatchdog);
                         handler.postDelayed(processesWatchdog, 3000);
                     }
-                    if (count > 0) collected.add(info);
+                    // Wine reports the packed numbering under a synced topology; show the host cores picked
+                    if (count > 0 && info != null) collected.add(new ProcessInfo(info.pid, info.name, info.memoryUsage, toHostMask(info.affinityMask), info.wow64Process));
                     if (count == 0 || index == count - 1) {
                         processesListing = false;
                         handler.removeCallbacks(processesWatchdog);
@@ -1881,7 +1911,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
     @Override
     public void setAffinity(ProcessInfo process, int mask) {
-        winHandler.setProcessAffinity(process.pid, mask);
+        // mask is in host cores (as the Task Manager shows them); Wine wants its packed numbering when synced
+        int guest = toGuestMask(mask);
+        if (guest == 0) return;
+        winHandler.setProcessAffinity(process.pid, guest);
     }
 
     @Override
@@ -2062,7 +2095,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             guestProgramLauncherComponent.setContainer(this.container);
             guestProgramLauncherComponent.setWineInfo(this.wineInfo);
 
-            String guestExecutable = "wine explorer /desktop=shell," + xServer.screenInfo + " " + getWineStartCommand();
+            String guestExecutable = "wine " + runAsAdminPrefix() + "explorer /desktop=shell," + xServer.screenInfo + " " + getWineStartCommand();
 
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
@@ -2119,7 +2152,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             String sync = shortcut != null ? shortcut.getExtra("syncCpuTopology") : null;
             if (sync == null || sync.isEmpty()) sync = container.getExtra("syncCpuTopology");
             String topology = "1".equals(sync) ? cpuTopologyValue(taskAffinityMask & 0xFFFF) : "";
-            if (!topology.isEmpty() && !envVars.has("WINE_CPU_TOPOLOGY")) envVars.put("WINE_CPU_TOPOLOGY", topology);
+            if (!topology.isEmpty() && !envVars.has("WINE_CPU_TOPOLOGY")) {
+                envVars.put("WINE_CPU_TOPOLOGY", topology);
+                // Wine numbers these cores 0..n-1 from here on; remember the host core behind each number
+                int picked = taskAffinityMask & 0xFFFF;
+                int[] hostCores = new int[Integer.bitCount(picked)];
+                for (int i = 0, at = 0; i < 16; i++) {
+                    if ((picked & (1 << i)) != 0) hostCores[at++] = i;
+                }
+                topologyHostCores = hostCores;
+            }
         }
 
         // Create our overall XEnvironment with various components
@@ -2835,6 +2877,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         }
    }
 
+    /** "runadmin.exe " when this session is set to run as administrator, so that everything in it inherits elevation. */
+    private String runAsAdminPrefix() {
+        String enabled = container.getExtra("runAsAdmin", "0");
+        if (shortcut != null) enabled = shortcut.getExtra("runAsAdmin", enabled);
+        if (!enabled.equals("1")) return "";
+
+        File launcher = new File(container.getRootDir(), ".wine/drive_c/windows/runadmin.exe");
+        FileUtils.copy(this, "runadmin.exe", launcher);
+        // without the launcher the session still starts, just not through it
+        if (!launcher.isFile()) {
+            Log.w("XServerDisplayActivity", "runadmin.exe is missing from the assets");
+            return "";
+        }
+        return "runadmin.exe ";
+    }
+
     private String getWineStartCommand() {
         // Initialize overrideEnvVars if not already done
         EnvVars envVars = getOverrideEnvVars();
@@ -2970,10 +3028,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         String className = window.getClassName();
 
         if (processId > 0) {
-            winHandler.assignAffinity(processId, taskAffinityMask, taskAffinityMaskWoW64);
+            // Wine speaks the packed numbering when the topology is synced; the picks stay host cores here
+            winHandler.assignAffinity(processId, toGuestMask(taskAffinityMask & 0xFFFF), toGuestMask(taskAffinityMaskWoW64 & 0xFFFF));
         }
         else if (!className.isEmpty()) {
-            winHandler.setProcessAffinity(className, taskAffinityMask);
+            winHandler.setProcessAffinity(className, toGuestMask(taskAffinityMask & 0xFFFF));
         }
     }
 

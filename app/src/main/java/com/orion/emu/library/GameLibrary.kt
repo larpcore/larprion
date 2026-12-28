@@ -1023,6 +1023,7 @@ class GameLibrary(context: Context) {
         "startupSelection" to c.startupSelection.toString(),
         "wincomponents" to over("wincomponents", Container.DEFAULT_WINCOMPONENTS, c.winComponents),
         "blockNetwork" to c.getExtra("blockNetwork", "0"),
+        "runAsAdmin" to c.getExtra("runAsAdmin", "0"),
         "ramBoosterEnabled" to c.getExtra("ramBoosterEnabled", "0"),
         "ramBoosterToastEnabled" to c.getExtra("ramBoosterToastEnabled", "1"),
         "ramBoosterProfile" to c.getExtra("ramBoosterProfile", "smart"),
@@ -1088,6 +1089,7 @@ class GameLibrary(context: Context) {
                 "startupSelection" -> c.startupSelection = value.toByte()
                 "wincomponents" -> c.winComponents = value
                 "blockNetwork" -> c.putExtra("blockNetwork", value)
+                "runAsAdmin" -> c.putExtra("runAsAdmin", value)
                 "ramBoosterEnabled" -> c.putExtra("ramBoosterEnabled", value)
                 "ramBoosterToastEnabled" -> c.putExtra("ramBoosterToastEnabled", value)
                 "ramBoosterProfile" -> c.putExtra("ramBoosterProfile", value)
@@ -1515,7 +1517,7 @@ class GameLibrary(context: Context) {
         val OVERRIDES = listOf(
             "screenSize", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution",
             "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "microphone", "emulator", "fexcoreVersion",
-            "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "logConfig",
+            "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
             "envVars", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
             "directController", "stickUpdateRate", "controllerIdentity", "rumbleTarget", "rumbleIntensity", "rumbleMotors",
             "orionOverlay",
