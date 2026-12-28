@@ -455,12 +455,15 @@ fun Chip(text: String, modifier: Modifier = Modifier, strong: Boolean = false) {
     )
 }
 
+/** A toggle inside a row that already flips on press (see [SettingRow]) is not a focus stop of its own. */
+private val LocalToggleFocusable = staticCompositionLocalOf { true }
+
 @Composable
 fun Toggle(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     val view = LocalView.current
     val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "knob")
     val track by animateColorAsState(if (checked) LocalTheme.current.accentColor.darkened(0.08f) else Color(0x33FFFFFF), label = "track")
-    Box(modifier.size(46.dp, 28.dp).pressable(scale = 0.94f, role = Role.Switch) {
+    Box(modifier.size(46.dp, 28.dp).focusProperties { canFocus = LocalToggleFocusable.current }.pressable(scale = 0.94f, role = Role.Switch) {
         Feel.play(view, if (checked) Feel.Cue.OFF else Feel.Cue.ON)
         onChange(!checked)
     }.clip(CircleShape).background(track)) {
@@ -512,7 +515,8 @@ fun SettingRow(
         }
         if (trailing != null) {
             Spacer(Modifier.width(10.dp))
-            trailing()
+            // the row itself flips/presses, so a trailing toggle inside it is not a second focus stop
+            CompositionLocalProvider(LocalToggleFocusable provides (onClick == null)) { trailing() }
         } else if (onClick != null) {
             Icon(Icons.Forward, null, Modifier.size(18.dp), tint = InkFaint)
         }
