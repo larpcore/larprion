@@ -97,7 +97,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                 )
                 SettingRow("Components", detail = "Wine, Direct3D, emulator and graphics packages", onClick = { model.open(Screen.Components) }, icon = Icons.Package)
                 SettingRow("Orion settings", detail = "Playing, mouse, presets, sound and files", onClick = { model.open(Screen.Preferences) }, icon = Icons.Sliders)
-                SettingRow("Backup and restore", detail = "Keep your library and settings through a reinstall", onClick = { model.open(Screen.Backup) }, icon = Icons.Save)
+                SettingRow("Backup and restore", detail = "Back up to a .zip: settings, library, system files, sign-ins and saves", onClick = { model.open(Screen.Backup) }, icon = Icons.Save)
             }
         }
         item {

@@ -30,7 +30,20 @@ class ItchAccount(context: Context) {
     /** A browser sign-in carries only the permissions it asked for, unlike a key from the account settings. */
     fun browserLogin(): Boolean = preferences.getBoolean("browser", false)
 
-    fun apiKey(): String? {
+    /** The sign-in in the clear, for a backup the player chose to put it in; null when signed out. */
+    fun export(): JSONObject? = unsealed()?.put("browser", browserLogin())?.put("showAdult", adultEnabled())
+
+    /** Signs in again from [export], sealing the key with this phone's own keystore. */
+    fun adopt(saved: JSONObject): Boolean {
+        val key = saved.optString("apiKey").ifBlank { return false }
+        save(key, saved.optString("account"), saved.optString("username"), saved.optBoolean("browser"))
+        setAdult(saved.optBoolean("showAdult"))
+        return true
+    }
+
+    fun apiKey(): String? = unsealed()?.optString("apiKey")?.takeIf { it.isNotBlank() }
+
+    private fun unsealed(): JSONObject? {
         val sealed = preferences.getString("secret", null) ?: return null
         val text = runCatching {
             val bytes = Base64.decode(sealed, Base64.NO_WRAP)
@@ -38,7 +51,7 @@ class ItchAccount(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV))
             String(cipher.doFinal(bytes, IV, bytes.size - IV), Charsets.UTF_8)
         }.getOrNull() ?: return null
-        return runCatching { JSONObject(text).optString("apiKey").takeIf { it.isNotBlank() } }.getOrNull()
+        return runCatching { JSONObject(text) }.getOrNull()
     }
 
     fun save(apiKey: String, accountId: String, userName: String, browser: Boolean = false) {

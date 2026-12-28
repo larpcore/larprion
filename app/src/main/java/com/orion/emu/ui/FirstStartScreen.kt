@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import com.orion.emu.i18n.Text
@@ -44,6 +45,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
@@ -70,10 +75,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.orion.emu.core.StringUtils
 import com.orion.emu.library.PackageDownloads
 import com.orion.emu.library.PackageTask
+import com.orion.emu.library.SetupBundle
+import com.orion.emu.library.SetupBundle.BackupEntry
+import com.orion.emu.library.SetupBundle.Category
 import com.orion.emu.library.SystemSetup
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class Phase { ASK, RUN, FAILED, PICK, DONE }
 
@@ -153,7 +165,7 @@ fun FirstStartScreen(model: LibraryViewModel, host: Host, install: Install) {
             val landscape = maxWidth > maxHeight
             val heading: @Composable () -> Unit = { Heading(now, install, size, access) }
             val panel: @Composable () -> Unit = { Panel(now, install, shown, access, model, host, task, finishing = asked && task == null, onAsk = { asked = true }) }
-            val buttons: @Composable () -> Unit = { Buttons(now, install, access, model) }
+            val buttons: @Composable () -> Unit = { Buttons(now, install, access, model, host) }
             val insets = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
             if (landscape) {
                 Row(insets.padding(horizontal = 32.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
@@ -236,7 +248,7 @@ private fun Panel(phase: Phase, install: Install, shown: Float, access: Boolean,
     }
     if (phase == Phase.RUN) Progress(install, shown)
     if (phase == Phase.DONE && install.first) Achievement()
-    if (phase == Phase.PICK) WineChoice(model, task, Modifier.fillMaxWidth(), finishing, onAsk)
+    if (phase == Phase.PICK) WineChoice(model, host, task, Modifier.fillMaxWidth(), finishing, onAsk)
 }
 
 @Composable
@@ -271,12 +283,18 @@ private fun Progress(install: Install, shown: Float) {
 }
 
 @Composable
-private fun Buttons(phase: Phase, install: Install, access: Boolean, model: LibraryViewModel) {
+private fun Buttons(phase: Phase, install: Install, access: Boolean, model: LibraryViewModel, host: Host) {
     val button = Modifier.fillMaxWidth().heightIn(min = 52.dp)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (phase) {
-            Phase.FAILED -> AccentButton("Try again", button) { model.installSystem() }
-            Phase.ASK -> AccentButton("Download", button, enabled = access) { SystemSetup.accept() }
+            Phase.FAILED -> {
+                AccentButton("Try again", button) { model.installSystem() }
+                RestoreBackup(model, host, button)
+            }
+            Phase.ASK -> {
+                AccentButton("Download", button, enabled = access) { SystemSetup.accept() }
+                RestoreBackup(model, host, button)
+            }
             Phase.PICK -> {
                 GlassButton("Browse all sources", button) { model.browseSources() }
                 GlassButton("Choose later", button) { model.closeInstall() }
@@ -352,12 +370,13 @@ private fun FunLine() {
 
 /** Orion's own pick of a Wine: one tap to download it, with its progress. */
 @Composable
-private fun WineChoice(model: LibraryViewModel, task: PackageTask?, modifier: Modifier, finishing: Boolean, onAsk: () -> Unit) {
+private fun WineChoice(model: LibraryViewModel, host: Host, task: PackageTask?, modifier: Modifier, finishing: Boolean, onAsk: () -> Unit) {
     val offer = model.recommended
     val context = LocalContext.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (offer == null) {
             Text("Orion's pick could not be found just now. Browse the sources, or try again later.", color = Quiet, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp))
+            RestoreBackup(model, host, Modifier.fillMaxWidth().heightIn(min = 48.dp))
             return@Column
         }
         val name = friendly(offer.verName)
@@ -385,7 +404,146 @@ private fun WineChoice(model: LibraryViewModel, task: PackageTask?, modifier: Mo
                 )
                 Text("Finishing up\u2026", color = Quiet, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp))
             }
-            else -> AccentButton("Download recommended", Modifier.fillMaxWidth().heightIn(min = 48.dp)) { onAsk(); model.downloadRecommended() }
+            else -> {
+                AccentButton("Download recommended", Modifier.fillMaxWidth().heightIn(min = 48.dp)) { onAsk(); model.downloadRecommended() }
+                RestoreBackup(model, host, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+            }
+        }
+    }
+}
+
+/** The way back in from a backup: the button, why the last try failed, and the choice of what to restore. */
+@Composable
+private fun RestoreBackup(model: LibraryViewModel, host: Host, button: Modifier) {
+    val itch: ItchModel = viewModel()
+    var showImport by remember { mutableStateOf(false) }
+    GlassButton("Restore a backup", button) {
+        model.importError = null
+        showImport = true
+    }
+    model.importError?.let { Text(it, color = Danger, style = MaterialTheme.typography.bodySmall) }
+    if (showImport) {
+        SetupImportPickerDialog(
+            model = model,
+            host = host,
+            onDismiss = { showImport = false },
+            onImport = { entry, selectedIds ->
+                showImport = false
+                model.importSetup(entry, selectedIds) { itch.restored() }
+            },
+        )
+    }
+}
+
+/** Lets the player pick a `.zip` backup on first start and choose what to take from it. */
+@Composable
+private fun SetupImportPickerDialog(
+    model: LibraryViewModel,
+    host: Host,
+    onDismiss: () -> Unit,
+    onImport: (BackupEntry, Set<String>) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var picked by remember { mutableStateOf<BackupEntry?>(null) }
+    var readingFile by remember { mutableStateOf(false) }
+    var pickError by remember { mutableStateOf<String?>(null) }
+    val backups by produceState<List<BackupEntry>?>(null, model.fileAccess) {
+        value = withContext(Dispatchers.IO) { SetupBundle.listBackups(context) }
+    }
+    // the picked copy is cleared by Cancel and Back; an import clears it itself when it is done with the file
+    fun cancel() {
+        SetupBundle.clearPickedCache(context)
+        onDismiss()
+    }
+
+    val chosen = picked
+    if (chosen == null) {
+        GlassDialog(
+            title = "Restore a backup",
+            onDismiss = ::cancel,
+            actions = { ButtonRow { GlassButton("Cancel") { cancel() } } },
+        ) {
+            SettingRow(
+                if (readingFile) "Reading backup .zip…" else "Choose backup .zip from storage",
+                detail = "Pick an Orion backup .zip from Downloads, SD card or USB",
+                icon = Icons.Open,
+                onClick = if (!readingFile) ({
+                    pickError = null
+                    host.pickFile { uri ->
+                        readingFile = true
+                        scope.launch {
+                            val staged = withContext(Dispatchers.IO) { SetupBundle.stagePickedUri(context, uri) }
+                            readingFile = false
+                            if (staged == null) pickError = "That file is not a valid Orion backup .zip" else picked = staged
+                        }
+                    }
+                }) else null,
+                trailing = if (readingFile) ({ CircularProgressIndicator(Modifier.size(20.dp), color = Amber, strokeWidth = 2.dp) }) else null,
+            )
+            pickError?.let {
+                Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Danger, style = MaterialTheme.typography.bodySmall)
+            }
+            val list = backups
+            if (list == null) {
+                Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(24.dp), color = Amber)
+                }
+            } else if (list.isEmpty()) {
+                Text(
+                    if (model.fileAccess) "No saved backups found on this phone. Tap above to pick a .zip file."
+                    else "Allow your phone's files to list saved backups, or tap above to pick a .zip file.",
+                    Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    color = InkSoft,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text("SAVED BACKUPS", Modifier.padding(start = 10.dp, top = 8.dp, bottom = 4.dp), color = InkFaint, style = MaterialTheme.typography.labelMedium)
+                list.forEach { entry ->
+                    SettingRow(
+                        entry.name,
+                        detail = formatBackupMeta(entry),
+                        value = StringUtils.formatBytes(entry.summary.sizeBytes),
+                        icon = if (entry.isLegacyFolder) Icons.Folder else Icons.Package,
+                        onClick = if (!readingFile) ({
+                            pickError = null
+                            picked = entry
+                        }) else null,
+                    )
+                }
+            }
+        }
+    } else {
+        val selected = remember(chosen) { mutableStateMapOf<String, Boolean>().apply { chosen.items.forEach { put(it.id, true) } } }
+        val expanded = remember(chosen) { mutableStateMapOf<Category, Boolean>().apply { Category.entries.forEach { put(it, false) } } }
+        val wantedIds = chosen.items.filter { selected[it.id] != false }.map { it.id }.toSet()
+
+        GlassDialog(
+            title = chosen.name,
+            onDismiss = ::cancel,
+            actions = {
+                ButtonRow {
+                    GlassButton("Back") {
+                        if (chosen.isExternal) SetupBundle.clearPickedCache(context)
+                        picked = null
+                    }
+                    AccentButton("Restore", enabled = wantedIds.isNotEmpty()) { onImport(chosen, wantedIds) }
+                }
+            },
+        ) {
+            Text(
+                "${formatBackupMeta(chosen)} · ${StringUtils.formatBytes(chosen.summary.sizeBytes)}",
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                color = InkSoft,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            BackupCategoryTree(items = chosen.items, selected = selected, expanded = expanded, enabled = true)
+            Text(
+                "Everything in this backup is selected. Open a category to uncheck items.",
+                Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                color = InkFaint,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

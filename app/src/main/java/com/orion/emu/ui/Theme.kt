@@ -277,6 +277,16 @@ object ThemeStore {
         private set
     private var loaded = false
 
+    /** Reads the saved theme again, after a restore has replaced the preferences under it. */
+    fun reload(context: Context) {
+        // a slider's save that is still waiting would overwrite the restored theme
+        saver.removeCallbacks(pendingSave)
+        loaded = false
+        config = ThemeConfig()
+        init(context)
+        applyThemeColors(config)
+    }
+
     fun init(context: Context) {
         if (loaded) return
         loaded = true

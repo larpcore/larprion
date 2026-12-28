@@ -120,6 +120,16 @@ object ItchDownloads {
         part.renameTo(f)
     }
 
+    /** What is recorded now, to hold on to while a backup is laid over it. */
+    fun recordedInstalls(context: Context): Map<String, ItchInstall> = read(context)
+
+    /** After a restore: the backup's records plus this phone's [earlier] ones, keeping only games whose folder is here. */
+    @Synchronized
+    fun adoptInstalls(context: Context, earlier: Map<String, ItchInstall>) {
+        recorded.value = (read(context) + earlier).filterValues { File(it.path).exists() }
+        keep(context, null, "")
+    }
+
     fun base(context: Context): String? =
         context.applicationContext.getSharedPreferences("itch", Context.MODE_PRIVATE).getString("base", null)
 
