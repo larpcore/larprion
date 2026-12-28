@@ -153,7 +153,7 @@ private fun PadKeyboardSettings() {
     val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
     var size by remember { mutableFloatStateOf(prefs.getFloat(PadKeyboardPrefs.SIZE, 0.9f)) }
     var opacity by remember { mutableFloatStateOf(prefs.getFloat(PadKeyboardPrefs.OPACITY, 0.92f)) }
-    var position by remember { mutableIntStateOf(prefs.getInt(PadKeyboardPrefs.POSITION, 2)) }
+    var position by remember { mutableStateOf(prefs.getInt(PadKeyboardPrefs.POSITION, 2)) }
 
     SettingsGroup("Controller keyboard", Modifier.padding(top = 6.dp)) {
         SettingRow("Size", value = "${(size * 100).roundToInt()} %")
