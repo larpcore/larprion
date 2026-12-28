@@ -433,7 +433,7 @@ private fun ControlsPage(session: GameSession, actions: MenuActions) {
             detail = "Nothing is drawn or kept up to date for them; touching the screen brings them back.",
         ) { then { session.setHideTouchOnExternal(it) } }
         LabelledSlider("Mouse speed", "${(controls.mouseSpeed * 100).roundToInt()} %", controls.mouseSpeed, 0.25f..3f) {
-            session.setMouseSpeed((it * 20).roundToInt() / 20f)
+            then { session.setMouseSpeed((it * 20).roundToInt() / 20f) }
         }
         SwitchRow(
             "Open this menu from the controller", Icons.Pad, controls.menuByController,
