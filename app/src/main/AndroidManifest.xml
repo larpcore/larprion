@@ -43,7 +43,7 @@
 
     <application
         android:name=".OrionApplication"
-        android:label="Orion Emu"
+        android:label="Laprion"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"

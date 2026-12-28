@@ -1,9 +1,9 @@
 # Orion FG: what to run when the phone is attached
 
 Kit (outside the repo, rebuilt from this tree on 2026-12-17): `D:\Project NOName\phone-kit\`
-* `orion-lab-debug.apk`: package `com.orion.emu.lab`, installs **beside** the real Orion (own data, nothing of the real app touched). Holds the frame generation self-test.
+* `orion-lab-debug.apk`: package `com.larprion.emu.lab`, installs **beside** Laprion (own data, nothing of the real app touched). Holds the frame generation self-test.
   Rebuild: `./gradlew :app:assembleDebug -PlabSuffix=1`.
-* `orion-local-release.apk`: this tree built as `com.orion.emu` (versionCode 29), signed with the release key (cert SHA-256 `dc7b4349...30d7d`). For real games. A local
+* `orion-local-release.apk`: this tree built as `com.larprion.emu` (versionCode 29), signed with the release key (cert SHA-256 `dc7b4349...30d7d`). For real games. A local
   build: **never publish it**. `adb install -r` only; if the phone's Orion was signed by another key Android refuses it and nothing changes. Rebuild:
   `ORION_KEYSTORE_PROPS=<keystore props> ./gradlew :app:assembleRelease`.
 * `selftest.sh`, `fglog.sh`, `fglog_summary.py`: below. `adb` is `D:/Tools/android-sdk/platform-tools/adb.exe` (set `ADB=` to change); Git Bash needs `MSYS_NO_PATHCONV=1`.

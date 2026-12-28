@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application android:networkSecurityConfig="@xml/orion_debug_network" tools:replace="android:networkSecurityConfig">
-        <!-- frame generation, phase 1: what an app may reach on this phone (debug builds only): adb shell am start -n com.orion.emu/.debug.AccelProbeActivity -->
+        <!-- frame generation, phase 1: what an app may reach on this phone (debug builds only): adb shell am start -n com.larprion.emu/.debug.AccelProbeActivity -->
         <activity android:name=".debug.AccelProbeActivity" android:exported="true" android:theme="@android:style/Theme.DeviceDefault" />
         <!-- a made-up game for frame generation: weight, frame rate and phone load set from adb (see the class) -->
         <activity android:name=".debug.FgBenchActivity" android:exported="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" />

@@ -29,12 +29,12 @@ kotlin {
     compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
 }
 
-// The rootfs is published in the Orion-Extras releases (it carries the com.orion.emu data path; tools/repath_assets.py made
-// it) and is verified against a pinned SHA-256: a downloaded file that differs is rejected. Wine
+// The rootfs is published in this repository's releases with the com.larprion.emu data path; tools/repath_assets.py made
+// it, and its pinned SHA-256 rejects a downloaded file that differs. Wine
 // (assets/proton-11-arm64ec.tzst) and FEX (assets/fexcore/) are our own builds and are NOT downloaded: the Wine archive is
 // kept out of git (.gitignore) and must be present in assets/.
-def imageUrl = "https://github.com/GunaCharanTeja/Orion-Extras/releases/download/rootfs-1/imagefs.tzst"
-def imageSha256 = "57e9d79a53edb0cb0eb711fe76bc2b7818632d4aa5328a07d53db085908bbe56"
+def imageUrl = "https://github.com/larpcore/larprion/releases/download/larprion-packages-1/imagefs-larprion.tzst"
+def imageSha256 = "fc09cbf0bb6ffe76f65390e09db74da04c7d9686dc48b1ea5687f22f8c83af6b"
 def image = new File(project.rootDir, "packs/imagefs.tzst")
 def sha256Of = { File file ->
     MessageDigest digest = MessageDigest.getInstance("SHA-256")
@@ -69,7 +69,7 @@ android {
     buildToolsVersion "35.0.0"
 
     defaultConfig {
-        applicationId "com.orion.emu"
+        applicationId "com.larprion.emu"
         minSdkVersion 28
         // We’re preserving Winlator’s request to keep targetSdkVersion at 28
         targetSdkVersion 28
@@ -114,7 +114,7 @@ android {
         // it ("name=base64;name2=base64"), and which channel to follow. For testing they come from local.properties
         // (orionManifestUrls, orionManifestKeys, orionManifestChannel) or the environment; a release has its own, built in.
         // this fork reads the list straight from GitHub; with no key built in, its signature is not checked
-        buildConfigField "String", "MANIFEST_URLS", "\"https://raw.githubusercontent.com/GunaCharanTeja/Orion-Packs/main/manifest/beta.json\""
+        buildConfigField "String", "MANIFEST_URLS", "\"https://raw.githubusercontent.com/larpcore/larprion/main/manifest/beta.json\""
         buildConfigField "String", "MANIFEST_KEYS", "\"\""
         // where crash reports go once the player has agreed; empty means this build has no such option
         buildConfigField "String", "REPORT_URL", "\"${System.getenv("ORION_REPORT_URL") ?: localProps.getProperty("orionReportUrl", "")}\""
@@ -149,7 +149,7 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
-            // ./gradlew :app:assembleDebug -PlabSuffix=1: a second app (com.orion.emu.lab) that installs beside the real one, for the debug probe and
+            // ./gradlew :app:assembleDebug -PlabSuffix=1: a second app (com.larprion.emu.lab) that installs beside the real one, for the debug probe and
             // the frame generation self-test, without touching the real app's data or its signature
             if (project.hasProperty('labSuffix')) applicationIdSuffix '.lab'
         }

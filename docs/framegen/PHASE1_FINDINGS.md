@@ -1,7 +1,7 @@
 # Frame generation, phase 1 findings (2026-12-10)
 
 Measured with the debug-only probe in this repo (`app/src/main/cpp/orion/accel_probe.cpp`, started with
-`adb shell am start -n com.orion.emu/.debug.AccelProbeActivity`), run as an ordinary app, no root, on both phones.
+`adb shell am start -n com.larprion.emu/.debug.AccelProbeActivity`), run as an ordinary app, no root, on both phones.
 GPU coverage is from `D:\DXMali REPORTS\gpuprobe` (97 Vulkan devices reported by users, 98 files).
 
 ## 1. What an ordinary app can reach

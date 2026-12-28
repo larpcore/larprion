@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""Rewrites the app data path built into the bundled archives for the com.orion.emu package.
+"""Rewrites the app data path built into the bundled archives for the com.larprion.emu package.
 
 The rootfs and a few libraries were built with /data/data/com.winlator.cmod/files/imagefs.
-"com.orion.emu" is four characters shorter than "com.winlator.cmod", so inside files the old
-text "com.winlator.cmod/" is replaced by "com.orion.emu/././": the same length (ELF string
-tables stay valid) and the same directory. Symbolic link targets are rewritten without padding.
+Inside files, both the original "com.winlator.cmod/" and the previous "com.orion.emu/././" are
+replaced by "com.larprion.emu/.": the same length, so ELF string tables stay valid, and the dot
+keeps the path at the package's data directory. Symbolic link targets are rewritten without padding.
 
 Paths with the older "com.winlator" package are left alone: no build of this app can reach
 that folder, so nothing reads them successfully today.
 
-The app build does not run this: it downloads the finished rootfs from the Orion-Extras
-releases (app/build.gradle). This script is how that file and the tracked archives were made,
-and how to make them again from a new upstream rootfs.
+The app build does not run this: it downloads the finished rootfs from this repository's
+release (app/build.gradle). This script makes that file from an upstream rootfs and can repath
+other downloaded archives for the package-specific release.
 
 Usage:
   python tools/repath_assets.py imagefs   build-inputs/imagefs-upstream.tzst (downloaded and
                                           checked if missing) -> build-inputs/imagefs.tzst,
                                           to publish and pin in app/build.gradle
+  python tools/repath_assets.py repath    <source.tzst> <target.tzst>
   python tools/repath_assets.py inplace   the tracked archives, in place (safe to run again)
 Needs: pip install zstandard
 """
@@ -32,12 +33,12 @@ import zstandard
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "app", "src", "main", "assets")
 
-OLD = b"com.winlator.cmod"
 OLD_IN_FILE = b"com.winlator.cmod/"
-NEW_IN_FILE = b"com.orion.emu/././"
-OLD_LINK = "com.winlator.cmod"
-NEW_LINK = "com.orion.emu"
-assert len(OLD_IN_FILE) == len(NEW_IN_FILE)
+PREVIOUS_IN_FILE = b"com.orion.emu/././"
+NEW_IN_FILE = b"com.larprion.emu/."
+OLD_LINKS = ("com.winlator.cmod", "com.orion.emu")
+NEW_LINK = "com.larprion.emu"
+assert len(OLD_IN_FILE) == len(PREVIOUS_IN_FILE) == len(NEW_IN_FILE)
 
 IMAGEFS_URL = "https://github.com/GunaCharanTeja/Winlator-Extras/releases/download/Sd/imagefs.tzst"
 IMAGEFS_SHA256 = "0c8c6c1c7653766323378f3294be6618392075bd354d50b2416a534a6e231620"
@@ -70,17 +71,19 @@ def repath(source, target):
                     tarfile.open(fileobj=writer, mode="w|", format=tarfile.GNU_FORMAT) as dst:
                 for member in src:
                     if member.issym() or member.islnk():
-                        if OLD_LINK in member.linkname:
-                            member.linkname = member.linkname.replace(OLD_LINK, NEW_LINK)
-                            links += 1
+                        for old_link in OLD_LINKS:
+                            if old_link in member.linkname:
+                                member.linkname = member.linkname.replace(old_link, NEW_LINK)
+                                links += 1
                         dst.addfile(member)
                     elif member.isfile():
                         data = src.extractfile(member).read()
-                        count = data.count(OLD)
-                        if count:
-                            if data.count(OLD_IN_FILE) != count:
+                        if data.count(OLD_IN_FILE):
+                            if data.count(OLD_IN_FILE) != data.count(b"com.winlator.cmod"):
                                 raise SystemExit(f"{source}: {member.name} has the old name without a following '/'")
-                            data = data.replace(OLD_IN_FILE, NEW_IN_FILE)
+                        count = data.count(OLD_IN_FILE) + data.count(PREVIOUS_IN_FILE)
+                        if count:
+                            data = data.replace(OLD_IN_FILE, NEW_IN_FILE).replace(PREVIOUS_IN_FILE, NEW_IN_FILE)
                             files += 1
                             hits += count
                         assert len(data) == member.size
@@ -115,6 +118,11 @@ def do_inplace():
 
 
 if __name__ == "__main__":
-    steps = sys.argv[1:] or ["imagefs", "inplace"]
-    for step in steps:
-        {"imagefs": do_imagefs, "inplace": do_inplace}[step]()
+    if len(sys.argv) > 1 and sys.argv[1] == "repath":
+        if len(sys.argv) != 4:
+            raise SystemExit("usage: tools/repath_assets.py repath <source.tzst> <target.tzst>")
+        print(repath(sys.argv[2], sys.argv[3]))
+    else:
+        steps = sys.argv[1:] or ["imagefs", "inplace"]
+        for step in steps:
+            {"imagefs": do_imagefs, "inplace": do_inplace}[step]()

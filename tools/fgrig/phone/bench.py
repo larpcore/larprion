@@ -10,7 +10,7 @@ gap, 1/2/3-refresh shares), the GPU time of a generated frame, cost guard events
 import json, re, statistics, subprocess, sys, time
 
 ADB = ["D:/Tools/android-sdk/platform-tools/adb.exe"]
-PKG = "com.orion.emu.lab"
+PKG = "com.larprion.emu.lab"
 ENV = {"MSYS_NO_PATHCONV": "1"}
 
 def adb(*args, check=False):
@@ -19,7 +19,7 @@ def adb(*args, check=False):
     return r.stdout
 
 def bench(**extras):
-    a = ["shell", "am", "broadcast", "-a", "com.orion.emu.BENCH"]
+    a = ["shell", "am", "broadcast", "-a", "com.larprion.emu.BENCH"]
     for k, v in extras.items():
         a += ["--es" if isinstance(v, str) else "--ei", k, str(v)]
     adb(*a)

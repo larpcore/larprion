@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE resources [
-    <!ENTITY TERMUX_PACKAGE_NAME "com.orion.emu">
+    <!ENTITY TERMUX_PACKAGE_NAME "com.larprion.emu">
     <!ENTITY TERMUX_X11_APP_NAME "Orion:X11">
     ]>
 <resources>
-    <string name="app_name">Orion Emu</string>
+    <string name="app_name">Laprion</string>
     <string name="run">Run</string>
     <string name="edit">Edit</string>
     <string name="remove">Remove</string>
