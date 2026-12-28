@@ -85,7 +85,8 @@ public final class GameArea {
             viewWidth = screenWidth;
             viewHeight = screenHeight;
         }
-        Rect limit = new Rect(0, 0, screenWidth, screenHeight);
+        Rect screen = new Rect(0, 0, screenWidth, screenHeight);
+        Rect limit = screen;
         if (bounds != null) {
             Rect inside = clip(bounds.x, bounds.y, bounds.width, bounds.height, screenWidth, screenHeight);
             if (inside != null) limit = inside;
@@ -93,8 +94,12 @@ public final class GameArea {
         List<Win> candidates = new ArrayList<>();
         for (Win w : windows) {
             if (!w.viewable || w.shell) continue;
-            Rect clipped = clipTo(limit, w);
+            // Clip to the screen, not to the shrunk desktop: the game window itself may be larger than the
+            // bounds (a mode change the desktop has not caught up with), and enlarging must fit the whole
+            // window, not crop it to the bounds. The bounds still say which windows are the game's desktop.
+            Rect clipped = clipTo(screen, w);
             if (clipped == null || clipped.width < MIN_WIDTH || clipped.height < MIN_HEIGHT) continue;
+            if (limit != screen && !intersects(limit, clipped)) continue;
             candidates.add(w);
         }
         // no window to go by: the desktop's own size is the game's display mode
@@ -105,7 +110,7 @@ public final class GameArea {
         long best = -1;
         for (Win w : candidates) {
             if (w.overrideRedirect && candidates.size() > 1) continue;
-            Rect c = clipTo(limit, w);
+            Rect c = clipTo(screen, w);
             long area = (long) c.width * c.height;
             if (area >= best) {
                 best = area;
@@ -114,11 +119,11 @@ public final class GameArea {
         }
         if (game == null) game = candidates.get(candidates.size() - 1);
 
-        Rect area = clipTo(limit, game);
+        Rect area = clipTo(screen, game);
         // what is over the game and reaches out of it (a dialog, a menu) is part of what has to stay in view
         for (Win w : candidates) {
             if (w == game) continue;
-            Rect c = clipTo(limit, w);
+            Rect c = clipTo(screen, w);
             if (intersects(area, c)) area = union(area, c);
         }
         return worthShowing(area, screenWidth, screenHeight, viewWidth, viewHeight);
