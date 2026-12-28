@@ -203,7 +203,7 @@ fun SetupEditor.Cores(title: String, option: Option, detail: String? = null, ico
 private fun CoreTile(core: Int, speed: String?, on: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) {
     val tint = if (on) Amber else InkSoft
     Row(
-        modifier.height(44.dp).pressable { toggle() }.glass(CircleShape, CardBase).padding(horizontal = 12.dp),
+        modifier.height(44.dp).pressable { toggle() }.glass(CircleShape).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(17.dp), contentAlignment = Alignment.Center) {
@@ -218,7 +218,7 @@ private fun CoreTile(core: Int, speed: String?, on: Boolean, modifier: Modifier 
 private fun CorePreset(label: String, icon: ImageVector, chosen: Boolean, modifier: Modifier = Modifier, pick: () -> Unit) {
     val tint = if (chosen) Amber else InkSoft
     Row(
-        modifier.height(44.dp).pressable { pick() }.glass(CircleShape, CardBase).padding(horizontal = 10.dp),
+        modifier.height(44.dp).pressable { pick() }.glass(CircleShape).padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(17.dp), tint = tint)
