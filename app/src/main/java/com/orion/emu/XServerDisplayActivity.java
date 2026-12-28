@@ -685,7 +685,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 if (!winStarted[0] && window.isApplicationWindow()) {
                     // not when the touchscreen mouse is on with its pointer switched off
                     boolean pointerOff = touchscreenMouse && !preferences.getBoolean(TouchscreenGestures.SHOW_POINTER, true);
-                    if (!pointerOff && !xServer.isSimulateTouchScreen() && !xServer.isRelativeMouseMovement()) xServerView.setCursorVisible(true);
+                    if (!pointerOff && !xServer.isSimulateTouchScreen()) xServerView.setCursorVisible(true);
                     layer.hideLaunch();
                     winStarted[0] = true;
                 }
