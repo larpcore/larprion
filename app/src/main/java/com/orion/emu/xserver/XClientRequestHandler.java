@@ -83,10 +83,10 @@ public class XClientRequestHandler implements RequestHandler {
             outputStream.writeInt(0xffffff);
             outputStream.writeInt(0x000000);
             outputStream.writeInt(client.xServer.windowManager.rootWindow.getAllEventMasks().getBits());
-            outputStream.writeShort(client.xServer.screenInfo.width);
-            outputStream.writeShort(client.xServer.screenInfo.height);
-            outputStream.writeShort(client.xServer.screenInfo.getWidthInMillimeters());
-            outputStream.writeShort(client.xServer.screenInfo.getHeightInMillimeters());
+            outputStream.writeShort((short)client.xServer.screenInfo.reportedWidth);
+            outputStream.writeShort((short)client.xServer.screenInfo.reportedHeight);
+            outputStream.writeShort(client.xServer.screenInfo.getReportedWidthInMillimeters());
+            outputStream.writeShort(client.xServer.screenInfo.getReportedHeightInMillimeters());
             outputStream.writeShort((short)1);
             outputStream.writeShort((short)1);
             outputStream.writeInt(rootVisual.id);

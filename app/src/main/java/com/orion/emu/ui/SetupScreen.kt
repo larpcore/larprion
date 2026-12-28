@@ -182,6 +182,7 @@ private object O {
 
     val arguments = Option("execArgs")
     val tell = Option("tellResolution", fallback = "1")
+    val fake = Option("fakeResolution")
     val controls = Option("controlsProfile")
     val touchScreen = Option("simTouchScreen", fallback = "0")
     val relative = Option("relativeMouse", fallback = "1")
@@ -345,6 +346,19 @@ private fun SetupEditor.GameSection(model: LibraryViewModel, engine: GameEngine?
             dialog = { ArgumentsDialog() }
         }, icon = Icons.Terminal)
         if (engine != null) Switch("Start at this resolution", O.tell, "Passed to ${engine.title} when the game starts", icon = Icons.Begin)
+        val fakeSaved = this@GameSection[O.fake]
+        val fakeSizes = (listOf("1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160", "800x600", "1024x768", "1280x800", "1366x768", "640x480") +
+            fakeSaved.takeIf { it.isNotEmpty() }).filterNotNull().distinct()
+        Pick(
+            "Fake resolution", O.fake,
+            listOf(Choice("", "Off")) + fakeSizes.map { Choice(it, resolutionText(it)) },
+            detail = "The game is told this size; the screen stays as set in Resolution",
+            label = { value -> if (value.isEmpty()) "Off" else resolutionText(value) },
+            custom = Custom("Fake resolution", "Type width and height, like 1920x1080", "Custom size") { typed ->
+                typed.trim().lowercase().takeIf { Regex("\\d{3,4}x\\d{3,4}").matches(it) }
+            },
+            icon = Icons.Frame,
+        )
     }
     SettingsGroup("Controls") {
         Pick("Touch controls", O.controls, choices.controlProfiles, icon = Icons.Pad)
