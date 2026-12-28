@@ -265,19 +265,15 @@ public class ControlsProfile implements Comparable<ControlsProfile> {
             element.setIconId(elementJSONObject.getInt("iconId"));
             if (elementJSONObject.has("orientation")) element.setOrientation((byte)elementJSONObject.getInt("orientation"));
 
-            // An element speaks gamepad when it has a gamepad binding and nothing but NONE padding besides it:
-            // touch layouts pad unused binding slots with NONE, which must not disqualify the pad bindings.
-            boolean hasGamepadBinding = false;
-            boolean hasOtherBinding = false;
+            boolean hasGamepadBinding = true;
             JSONArray bindingsJSONArray = elementJSONObject.getJSONArray("bindings");
             for (int j = 0; j < bindingsJSONArray.length(); j++) {
                 Binding binding = Binding.fromString(bindingsJSONArray.getString(j));
                 element.setBindingAt(j, binding);
-                if (binding.isGamepad()) hasGamepadBinding = true;
-                else if (binding != Binding.NONE) hasOtherBinding = true;
+                if (!binding.isGamepad()) hasGamepadBinding = false;
             }
 
-            if (!virtualGamepad && hasGamepadBinding && !hasOtherBinding) virtualGamepad = true;
+            if (!virtualGamepad && hasGamepadBinding) virtualGamepad = true;
             elements.add(element);
         }
     }

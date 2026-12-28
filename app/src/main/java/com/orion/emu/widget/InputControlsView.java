@@ -600,9 +600,6 @@ public class InputControlsView extends View {
         }
         else this.profile = null;
         overlayPlacesDirty = true;
-        // Announce the touch pad at once: games that enumerate controllers once at startup must find
-        // the device already there, instead of only appearing after the first button or stick touch.
-        if (profile != null && xServer != null && xServer.getWinHandler() != null) xServer.getWinHandler().sendGamepadState();
     }
 
     public boolean isShowTouchscreenControls() {
