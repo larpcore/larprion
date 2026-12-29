@@ -1,6 +1,7 @@
 package com.orion.emu.ui
 
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.focusProperties
 import androidx.activity.compose.BackHandler
 import com.orion.emu.library.StorageVolumes
 import androidx.compose.animation.AnimatedContent
@@ -172,7 +173,7 @@ fun AddGameScreen(model: LibraryViewModel, host: Host, landscape: Boolean) {
             var last by remember { mutableStateOf(chosen) }
             if (chosen != null) last = chosen
             AnimatedVisibility(chosen != null, enter = fadeIn(), exit = fadeOut()) {
-                Box(Modifier.fillMaxSize().background(Color(0xB8000000)).clickable(remember { MutableInteractionSource() }, indication = null) { chosenPath = null })
+                Box(Modifier.fillMaxSize().background(Color(0xB8000000)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, indication = null) { chosenPath = null })
             }
             AnimatedVisibility(
                 chosen != null, Modifier.align(Alignment.BottomCenter),

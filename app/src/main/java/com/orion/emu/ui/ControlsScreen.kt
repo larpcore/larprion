@@ -121,6 +121,7 @@ fun ControlsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                 }
             }
             if (all != null) item(span = { GridItemSpan(maxLineSpan) }) { TouchscreenMouseSettings() }
+            if (all != null) item(span = { GridItemSpan(maxLineSpan) }) { PadKeyboardSettings() }
         }
     }
 
@@ -143,6 +144,34 @@ fun ControlsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
         model.createLayout(it)
     }
     if (ready) ReadyMade(model) { ready = false }
+}
+
+/** How the controller's keyboard looks, in every place a controller types. */
+@Composable
+private fun PadKeyboardSettings() {
+    val context = LocalContext.current
+    val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
+    var size by remember { mutableFloatStateOf(prefs.getFloat(PadKeyboardPrefs.SIZE, 0.9f)) }
+    var opacity by remember { mutableFloatStateOf(prefs.getFloat(PadKeyboardPrefs.OPACITY, 0.92f)) }
+    var position by remember { mutableStateOf(prefs.getInt(PadKeyboardPrefs.POSITION, 2)) }
+
+    SettingsGroup("Controller keyboard", Modifier.padding(top = 6.dp)) {
+        SettingRow("Size", value = "${(size * 100).roundToInt()} %")
+        GlassSlider(
+            size, { size = (it * 20).roundToInt() / 20f }, Modifier.padding(horizontal = 18.dp), range = 0.7f..1.3f,
+            onDone = { prefs.edit().putFloat(PadKeyboardPrefs.SIZE, size).apply() },
+        )
+        SettingRow("Position", detail = "Where the keyboard sits while a controller is in use")
+        Segmented(listOf("Top", "Center", "Bottom"), position, Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            position = it
+            prefs.edit().putInt(PadKeyboardPrefs.POSITION, it).apply()
+        }
+        SettingRow("Opacity", value = "${(opacity * 100).roundToInt()} %")
+        GlassSlider(
+            opacity, { opacity = (it * 20).roundToInt() / 20f }, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), range = 0.4f..1f,
+            onDone = { prefs.edit().putFloat(PadKeyboardPrefs.OPACITY, opacity).apply() },
+        )
+    }
 }
 
 /** How the touchscreen mouse behaves, in every game. It is switched on per game, in the game menu. */

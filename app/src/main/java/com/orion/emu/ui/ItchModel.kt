@@ -92,6 +92,13 @@ class ItchModel(application: Application) : AndroidViewModel(application) {
     /** Every file itch.io offers for [game], whatever it is for: what Force download picks from. */
     suspend fun allFiles(game: ItchGame) = withContext(Dispatchers.IO) { com.orion.emu.itch.ItchApi.uploads(session, game, all = true) }
 
+    /** Picks up the sign-in and library a restored backup put in place. */
+    fun restored() {
+        account = session.name()
+        games = null
+        reload()
+    }
+
     fun reload(autoRefresh: Boolean = false) {
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) { library.cached() }

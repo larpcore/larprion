@@ -3,6 +3,7 @@
 package com.orion.emu.ui
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.geometry.Offset
@@ -554,7 +555,7 @@ private fun Working(label: String?) {
     AnimatedVisibility(label != null, enter = fadeIn(), exit = fadeOut()) {
         BackHandler {}
         Box(
-            Modifier.fillMaxSize().background(Color(0xD1000000)).clickable(remember { MutableInteractionSource() }, indication = null) {},
+            Modifier.fillMaxSize().background(Color(0xD1000000)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, indication = null) {},
             contentAlignment = Alignment.Center,
         ) {
             Row(Modifier.padding(24.dp).glass(RoundedCornerShape(28.dp)).padding(horizontal = 22.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {

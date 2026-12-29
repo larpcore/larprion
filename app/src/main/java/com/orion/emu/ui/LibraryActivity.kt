@@ -196,12 +196,23 @@ class LibraryActivity : ComponentActivity(), Host {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) Pad.active = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            Pad.active = false
+            Pad.resetStick()
+        }
         return super.dispatchTouchEvent(event)
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        model.padListener?.invoke(event) == true || super.dispatchGenericMotionEvent(event)
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (model.padListener?.invoke(event) == true) return true
+        // the stick moves the focus like the cross does; it never arrives as key events by itself
+        val code = Pad.stickKey(event)
+        if (code != 0) {
+            dispatchKeyEvent(KeyEvent(event.downTime, event.eventTime, KeyEvent.ACTION_DOWN, code, 0, 0, event.deviceId, 0, 0, event.source))
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
 
     private fun useWholeScreen() {
         val attributes = window.attributes

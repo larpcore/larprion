@@ -183,6 +183,9 @@ object SystemSetup {
         return Updated(done, 0)
     }
 
+    @Volatile
+    private var silentCancel = false
+
     /** Starts, or goes on; false while it is already at work. [again] is a reinstall that the player asked for. */
     @Synchronized
     fun start(context: Context, again: Boolean = false): Boolean {
@@ -193,7 +196,7 @@ object SystemSetup {
             try {
                 run(app, again, coroutineContext[Job])
             } catch (e: CancellationException) {
-                fail(app, "Stopped. Open Orion again to go on.")
+                if (!silentCancel) fail(app, "Stopped. Open Orion again to go on.")
                 throw e
             } catch (e: IOException) {
                 Log.e(TAG, "Could not get the system files", e)
@@ -208,6 +211,24 @@ object SystemSetup {
 
     fun cancel() {
         work?.cancel()
+    }
+
+    /** Drops a setup that is waiting or running after a backup was restored, and checks from scratch. */
+    suspend fun recheck(context: Context) {
+        val prev = synchronized(this) {
+            silentCancel = true
+            // the job first: a cancelled consent must not read as the player's yes
+            work?.cancel()
+            consent?.cancel()
+            consent = null
+            work
+        }
+        runCatching { prev?.join() }
+        synchronized(this) {
+            silentCancel = false
+            current.value = null
+        }
+        start(context, again = false)
     }
 
     /** The player agreed to the download. */

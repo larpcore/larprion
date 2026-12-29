@@ -1,6 +1,7 @@
 package com.orion.emu.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -152,7 +153,7 @@ fun Moving(model: LibraryViewModel) {
         val shown = last ?: return@AnimatedVisibility
         BackHandler {}
         Box(
-            Modifier.fillMaxSize().background(Color(0xD1000000)).clickable(remember { MutableInteractionSource() }, indication = null) {},
+            Modifier.fillMaxSize().background(Color(0xD1000000)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, indication = null) {},
             contentAlignment = Alignment.Center,
         ) {
             Column(Modifier.padding(24.dp).widthIn(max = 420.dp).fillMaxWidth().glass(RoundedCornerShape(28.dp)).padding(22.dp)) {

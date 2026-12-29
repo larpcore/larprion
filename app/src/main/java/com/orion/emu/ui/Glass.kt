@@ -18,6 +18,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -73,6 +74,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.text.KeyboardActions
 import android.content.res.AssetManager
 import androidx.compose.foundation.text.KeyboardOptions
@@ -454,12 +457,16 @@ fun Chip(text: String, modifier: Modifier = Modifier, strong: Boolean = false) {
     )
 }
 
+/** A toggle inside a row that already flips on press (see [SettingRow]) is not a focus stop of its own. */
+private val LocalToggleFocusable = staticCompositionLocalOf { true }
+
 @Composable
 fun Toggle(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    val toggleFocusable = LocalToggleFocusable.current
     val view = LocalView.current
     val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "knob")
     val track by animateColorAsState(if (checked) LocalTheme.current.accentColor.darkened(0.08f) else Color(0x33FFFFFF), label = "track")
-    Box(modifier.size(46.dp, 28.dp).pressable(scale = 0.94f, role = Role.Switch) {
+    Box(modifier.size(46.dp, 28.dp).focusProperties { canFocus = toggleFocusable }.pressable(scale = 0.94f, role = Role.Switch) {
         Feel.play(view, if (checked) Feel.Cue.OFF else Feel.Cue.ON)
         onChange(!checked)
     }.clip(CircleShape).background(track)) {
@@ -511,7 +518,8 @@ fun SettingRow(
         }
         if (trailing != null) {
             Spacer(Modifier.width(10.dp))
-            trailing()
+            // the row itself flips/presses, so a trailing toggle inside it is not a second focus stop
+            CompositionLocalProvider(LocalToggleFocusable provides (onClick == null)) { trailing() }
         } else if (onClick != null) {
             Icon(Icons.Forward, null, Modifier.size(18.dp), tint = InkFaint)
         }
@@ -616,14 +624,35 @@ fun GlassField(
     val keyboard = LocalSoftwareKeyboardController.current
     var typing by remember { mutableStateOf(false) }
     var asked by remember { mutableStateOf(false) }
+    var textValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    var padKeyboard by remember { mutableStateOf(false) }
+    LaunchedEffect(value) {
+        if (value != textValue.text) textValue = TextFieldValue(value, TextRange(value.length))
+    }
     LaunchedEffect(asked) {
         if (asked) {
             runCatching { field.requestFocus() }
-            keyboard?.show()
+            if (!Pad.active) keyboard?.show()
             asked = false
         }
     }
-    val onPad = if (Pad.active && !typing) Modifier.pressable(scale = 0.99f) { typing = true; asked = true } else Modifier
+    fun insertPadText(text: String) {
+        val start = minOf(textValue.selection.start, textValue.selection.end)
+        val end = maxOf(textValue.selection.start, textValue.selection.end)
+        val next = textValue.text.replaceRange(start, end, text)
+        textValue = TextFieldValue(next, TextRange(start + text.length))
+        onChange(next)
+    }
+    fun padBackspace() {
+        val start = minOf(textValue.selection.start, textValue.selection.end)
+        val end = maxOf(textValue.selection.start, textValue.selection.end)
+        val from = if (start == end) (start - 1).coerceAtLeast(0) else start
+        if (from == end) return
+        val next = textValue.text.replaceRange(from, end, "")
+        textValue = TextFieldValue(next, TextRange(from))
+        onChange(next)
+    }
+    val onPad = if (Pad.active && !typing) Modifier.pressable(scale = 0.99f) { typing = true; padKeyboard = true; asked = true } else Modifier
     Row(modifier.fillMaxWidth().then(onPad).glass(CircleShape).heightIn(min = 42.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, Modifier.size(18.dp), tint = InkSoft)
@@ -632,9 +661,9 @@ fun GlassField(
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text(hint, color = InkFaint, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             BasicTextField(
-                value, onChange,
+                textValue, { textValue = it; onChange(it.text) },
                 Modifier.fillMaxWidth().focusRequester(field).focusProperties { canFocus = !Pad.active || typing }
-                    .onFocusChanged { if (!it.isFocused && !asked) typing = false }
+                    .onFocusChanged { if (!it.isFocused && !asked && !padKeyboard) typing = false }
                     .onPreviewKeyEvent {
                         val way = when (it.key) {
                             Key.DirectionUp -> FocusDirection.Up
@@ -660,6 +689,13 @@ fun GlassField(
             )
         }
     }
+    // with a controller in use, typing happens on the pad's own keyboard instead of the touch keyboard
+    if (padKeyboard) PadKeyboardDialog(
+        onInput = ::insertPadText,
+        onBackspace = ::padBackspace,
+        onClose = { padKeyboard = false; typing = false; keyboard?.hide() },
+        onDone = { padKeyboard = false; typing = false; keyboard?.hide(); onDone?.invoke() },
+    )
 }
 
 /**
@@ -701,6 +737,12 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
                     Spacer(Modifier.height(10.dp))
                 }
                 val pad = remember { PadScope() }
+                // a dialog is its own window: the page behind it loses focus, so the dialog's scope is the page definer-wise
+                DisposableEffect(pad) {
+                    val previous = Pad.page
+                    Pad.page = pad
+                    onDispose { Pad.page = previous }
+                }
                 LaunchedEffect(Pad.active) {
                     if (Pad.active) {
                         delay(150)
