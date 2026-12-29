@@ -109,8 +109,8 @@ bool loadLibraries(const std::string &dir) {
     std::lock_guard<std::mutex> g(gLock);
     if (gLoaded) return true;
 
-    // the pack's own copies, by path (libpulsecommon-13.0 is larprion's; 17.0 is Orion-team's: whichever loads is fine)
-    const char *names[] = {"libsndfile.so", "libpulsecommon-17.0.so", "libpulsecommon-13.0.so", "libpulsecore-13.0.so"};
+    // the pack's own copies, by path, exactly as pasink loads them (libpulsecore is the daemon's library: not loaded here)
+    const char *names[] = {"libsndfile.so", "libpulsecommon-17.0.so", "libpulsecommon-13.0.so"};
     for (const char *name : names)
         dlopen((dir + "/" + name).c_str(), RTLD_NOW | RTLD_GLOBAL);
     void *pulse = dlopen((dir + "/libpulse.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
@@ -150,7 +150,9 @@ bool loadLibraries(const std::string &dir) {
     SYM(stream_drop, "pa_stream_drop")
 #undef SYM
     sym(pulse, gApi.stream_get_sample_spec, "pa_stream_get_sample_spec"); // optional, for logging
-    sym(pulse, gApi.context_get_errno, "pa_context_get_errno");          // optional
+    // PA 13 calls it pa_context_errno (pa_context_get_errno is the newer name): try both, it is only for error text
+    if (!sym(pulse, gApi.context_get_errno, "pa_context_errno"))
+        sym(pulse, gApi.context_get_errno, "pa_context_get_errno");
     sym(pulse, gApi.pa_strerror, "pa_strerror");                          // optional
     gLoaded = true;
     return true;
@@ -271,10 +273,11 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
     std::string dir = toString(env, jdir), server = toString(env, jserver), device = toString(env, jdevice);
     if (!loadLibraries(dir)) return 0;
 
-    // the client: no auto-start of a PulseAudio of its own, no shared memory (the server runs with it off), a cookie file we can write
+    // the client: no auto-start of a PulseAudio of its own, no shared memory (the server runs with --disable-shm).
+    // No cookie file: larprion's server is auth-anonymous with auth-cookie disabled, and pasink connects fine without one.
     std::string conf = dir + "/rec_client.conf";
     if (FILE *f = fopen(conf.c_str(), "w")) {
-        fprintf(f, "autospawn = no\nenable-shm = no\ncookie-file = %s/rec_cookie\n", dir.c_str());
+        fprintf(f, "autospawn = no\nenable-shm = no\n");
         fclose(f);
     }
     setenv("PULSE_CLIENTCONFIG", conf.c_str(), 1);
@@ -348,7 +351,9 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
     gApi.stream_set_read_callback(tap->stream, stream_read_cb, tap);
     if (gApi.stream_connect_record(tap->stream, chosen.c_str(), &attr, 0) < 0) {
         int e = gApi.context_get_errno ? gApi.context_get_errno(tap->ctx) : 0;
-        return fail(std::string("pa_stream_connect_record(") + chosen + ") failed: " + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error"));
+        return fail(std::string("pa_stream_connect_record(") + chosen + ") failed: " + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error")
+                + " (stream state " + std::to_string(gApi.stream_get_state(tap->stream)) + ", default sink '" + discover.defaultSink
+                + "', first monitor '" + discover.firstMonitor + "')");
     }
     while (true) {
         int state = gApi.stream_get_state(tap->stream);
