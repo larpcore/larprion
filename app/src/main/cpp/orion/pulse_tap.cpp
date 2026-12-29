@@ -48,6 +48,7 @@ typedef void (*StreamSetReadCb)(void *, void (*)(void *, size_t, void *), void *
 typedef void (*StreamSetStateCb)(void *, void (*)(void *, void *), void *);
 typedef int (*StreamPeek)(void *, void **, size_t *);
 typedef int (*StreamDrop)(void *);
+typedef const SampleSpec *(*StreamGetSampleSpec)(void *);
 typedef const char *(*StrError)(int);
 
 struct Api {
@@ -75,6 +76,7 @@ struct Api {
     StreamSetStateCb stream_set_state_callback = nullptr;
     StreamPeek stream_peek = nullptr;
     StreamDrop stream_drop = nullptr;
+    StreamGetSampleSpec stream_get_sample_spec = nullptr;
     StrError pa_strerror = nullptr;
 };
 
@@ -147,6 +149,7 @@ bool loadLibraries(const std::string &dir) {
     SYM(stream_peek, "pa_stream_peek")
     SYM(stream_drop, "pa_stream_drop")
 #undef SYM
+    sym(pulse, gApi.stream_get_sample_spec, "pa_stream_get_sample_spec"); // optional, for logging
     sym(pulse, gApi.context_get_errno, "pa_context_get_errno");          // optional
     sym(pulse, gApi.pa_strerror, "pa_strerror");                          // optional
     gLoaded = true;
@@ -164,6 +167,7 @@ struct Tap {
     std::vector<uint8_t> ring = std::vector<uint8_t>(1 << 18);
     size_t head = 0, size = 0;
     bool closing = false, failed = false, openDone = false;
+    bool loggedFirst = false;               // read callback only
 
     void push(const uint8_t *data, size_t n) {
         std::lock_guard<std::mutex> g(m);
@@ -192,6 +196,10 @@ void stream_read_cb(void *stream, size_t /*nbytes*/, void *userdata) {
     void *data = nullptr;
     size_t n = 0;
     while (gApi.stream_peek(stream, &data, &n) == 0 && data != nullptr && n > 0) {
+        if (!tap->loggedFirst) {
+            tap->loggedFirst = true;
+            __android_log_print(ANDROID_LOG_INFO, TAG, "first monitor chunk: %zu bytes", n);
+        }
         tap->push((const uint8_t *) data, n);
         if (gApi.stream_drop(stream) != 0) break;
     }
@@ -310,10 +318,12 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
             int e = gApi.context_get_errno ? gApi.context_get_errno(tap->ctx) : 0;
             return fail(std::string("connecting to PulseAudio failed: ") + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error"));
         }
+        bool timedOut;
         {
             std::lock_guard<std::mutex> g(tap->m);
-            if (tap->failed) return fail("connecting to PulseAudio timed out");
+            timedOut = tap->failed;
         }
+        if (timedOut) return fail("connecting to PulseAudio timed out");
         gApi.mainloop_wait(tap->mainloop);
     }
 
@@ -345,10 +355,12 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
         if (state == 2 /* PA_STREAM_READY */) break;
         if (state == 3 /* FAILED */ || state == 4 /* TERMINATED */)
             return fail(std::string("recording the monitor ") + chosen + " failed");
+        bool timedOut;
         {
             std::lock_guard<std::mutex> g(tap->m);
-            if (tap->failed) return fail(std::string("recording the monitor ") + chosen + " timed out");
+            timedOut = tap->failed;
         }
+        if (timedOut) return fail(std::string("recording the monitor ") + chosen + " timed out");
         gApi.mainloop_wait(tap->mainloop);
     }
 
@@ -357,7 +369,9 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
         tap->openDone = true;
     }
     gApi.mainloop_unlock(tap->mainloop);
-    __android_log_print(ANDROID_LOG_INFO, TAG, "recording monitor %s", chosen.c_str());
+    const SampleSpec *actual = gApi.stream_get_sample_spec ? gApi.stream_get_sample_spec(tap->stream) : nullptr;
+    __android_log_print(ANDROID_LOG_INFO, TAG, "recording monitor %s (format %d rate %u channels %u)",
+                        chosen.c_str(), actual ? actual->format : -1, actual ? actual->rate : 0, actual ? (unsigned) actual->channels : 0);
     return (jlong) (intptr_t) tap;
 }
 

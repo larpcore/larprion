@@ -1885,7 +1885,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                     } else if (recorder.getAudioError().isEmpty()) {
                         layer.notice("Recording", "Started without sound");
                     } else if (!isFinishing() && !isDestroyed()) {
-                        layer.notice("Recording", "Started without sound; check audio settings");
+                        layer.notice("Recording", "Started without sound: " + recorder.getAudioError());
                     }
                 });
             }, "GameRecorder-start").start();

@@ -482,6 +482,17 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             ld_preload = appendPreload(ld_preload, audioTapPath);
             envVars.put("ORION_AUDIO_TAP_SOCKET", new File(imageFs.getTmpDir(), "orion_audio_tap.sock").getAbsolutePath());
         }
+        // fake libaaudio.so in the guest's usr/lib (LD_LIBRARY_PATH: usr/lib before /system/lib64): the ALSA
+        // android_alsa plugin dlopens libaaudio.so and dlsyms the builder functions, which the LD_PRELOAD
+        // interposition above cannot see; the forwarder taps those streams too and passes everything else on.
+        try {
+            File fakeSrc = new File(environment.getContext().getApplicationInfo().nativeLibraryDir, "libaaudiotapfake.so");
+            File fakeDest = new File(imageFs.getLibDir(), "libaaudio.so");
+            if (fakeSrc.exists() && (!fakeDest.exists() || fakeDest.length() != fakeSrc.length() || fakeDest.lastModified() < fakeSrc.lastModified()))
+                FileUtils.copy(fakeSrc, fakeDest);
+        } catch (Exception e) {
+            Log.e("GuestLauncher", "could not install libaaudio.so forwarder: " + e.getMessage());
+        }
 
         if (preloadExtra != null && !preloadExtra.isEmpty()) ld_preload += (ld_preload.isEmpty() ? "" : ":") + preloadExtra;
 

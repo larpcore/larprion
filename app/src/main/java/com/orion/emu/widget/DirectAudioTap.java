@@ -131,11 +131,16 @@ public class DirectAudioTap implements GameRecorder.AudioTap {
         s.thread = new Thread(() -> {
             byte[] chunk = new byte[4096];
             int carry = 0;
+            boolean logged = false;
             while (!s.stopped) {
                 int n = nativeReadSocketTap(s.handle, chunk, chunk.length - carry);
                 if (n <= 0) {
                     if (!s.stopped) Log.w(TAG, "DirectAudio tap ended");
                     break;
+                }
+                if (!logged) {
+                    logged = true;
+                    Log.i(TAG, "first tap chunk: " + n + " bytes");
                 }
                 int total = carry + n;
                 int aligned = total & ~3;

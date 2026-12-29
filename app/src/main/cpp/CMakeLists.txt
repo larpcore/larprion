@@ -117,6 +117,21 @@ target_link_libraries(audiotap
         aaudio
 )
 
+# libaaudio.so replacement for the guest (aaudio_fake.cpp): same tap as audiotap plus full AAudio forwarding,
+# installed into the guest's usr/lib as libaaudio.so so dlopen/dlsym-based callers (ALSA android_alsa plugin)
+# are tapped too. Shipped in the APK under its own name so it cannot shadow the system libaaudio in the app process.
+add_library(aaudiofake SHARED
+        orion/aaudio_fake.cpp
+)
+set_target_properties(aaudiofake PROPERTIES OUTPUT_NAME "aaudiotapfake")
+
+target_compile_options(aaudiofake PRIVATE -Wall -Wextra -fvisibility=hidden)
+
+target_link_libraries(aaudiofake
+        log
+        dl
+)
+
 # pasink: lightweight PulseAudio 13.0 client for sink suspend/resume, route recovery, and mic state queries
 add_library(pasink SHARED
         pasink/pasink.c
