@@ -477,6 +477,12 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         // a debugging hook: an extra library from the environment (a measuring tool such as libfsprof.so)
         String preloadExtra = this.envVars.get("LD_PRELOAD_EXTRA");
+        String audioTapPath = copyNativeLibToImageFs("libaudiotap.so", imageFs);
+        if (audioTapPath != null) {
+            ld_preload = appendPreload(ld_preload, audioTapPath);
+            envVars.put("ORION_AUDIO_TAP_SOCKET", new File(imageFs.getTmpDir(), "orion_audio_tap.sock").getAbsolutePath());
+        }
+
         if (preloadExtra != null && !preloadExtra.isEmpty()) ld_preload += (ld_preload.isEmpty() ? "" : ":") + preloadExtra;
 
         envVars.put("LD_PRELOAD", ld_preload);

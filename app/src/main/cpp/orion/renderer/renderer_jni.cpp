@@ -572,6 +572,65 @@ Java_com_orion_emu_widget_XServerView_nativeSetFrameGenPaused(JNIEnv *env, jobje
     renderer.fgPaused = paused;
 }
 
+// In-game recording: the Surface is the input of a MediaCodec video encoder. Blocks until the render thread has done it, so call from a worker thread.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_orion_emu_widget_XServerView_nativeStartRecording(JNIEnv *env, jobject thiz, jobject surface, jint fps) {
+    (void) thiz;
+    ANativeWindow *encoderWindow = ANativeWindow_fromSurface(env, surface);
+    if (!encoderWindow)
+        return JNI_FALSE;
+    return renderer.startRecording(encoderWindow, fps) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeStopRecording(JNIEnv *env, jobject thiz) {
+    (void) env;
+    (void) thiz;
+    renderer.stopRecording();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetRecordingPaused(JNIEnv *env, jobject thiz, jboolean paused) {
+    (void) env;
+    (void) thiz;
+    renderer.setRecordingPaused(paused == JNI_TRUE);
+}
+
+// A picture (a direct ByteBuffer of RGBA rows from the top) drawn over the recording; null takes it away.
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetRecordingOverlay(JNIEnv *env, jobject thiz, jobject pixels, jint width, jint height, jint x, jint y) {
+    (void) thiz;
+    const uint8_t *data = pixels ? (const uint8_t *) env->GetDirectBufferAddress(pixels) : nullptr;
+    if (data && env->GetDirectBufferCapacity(pixels) < (jlong) width * height * 4)
+        data = nullptr;
+    renderer.setRecordingOverlay(data, width, height, x, y);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_orion_emu_widget_XServerView_nativeScreenshot(JNIEnv *env, jobject thiz, jintArray size) {
+    (void) thiz;
+    std::vector<uint8_t> pixels;
+    int w = 0, h = 0;
+    if (!renderer.screenshot(pixels, w, h))
+        return nullptr;
+    jbyteArray out = env->NewByteArray((jsize) pixels.size());
+    if (!out)
+        return nullptr;
+    env->SetByteArrayRegion(out, 0, (jsize) pixels.size(), (const jbyte *) pixels.data());
+    const jint dims[2] = {w, h};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+    return out;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeGetGameSize(JNIEnv *env, jobject thiz, jintArray size) {
+    (void) thiz;
+    int w = 0, h = 0;
+    renderer.gameSize(w, h);
+    const jint dims[2] = {w, h};
+    env->SetIntArrayRegion(size, 0, 2, dims);
+}
+
 // Frame generation: on or off, how many frames to show per game frame, and which engine. Safe from any thread.
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeSetFrameGen(JNIEnv *env, jobject thiz, jboolean enabled, jint mode, jint multiplier, jint target, jboolean quality, jint cost, jboolean force) {

@@ -1,0 +1,433 @@
+// libaudiotap: LD_PRELOAD hook for Android AAudio output streams (used by DirectAudio / winedirectaudio.so).
+// Hooks AAudioStreamBuilder_* and AAudioStream_close so that while Orion is recording, a copy of the
+// game's rendered AAudio output is converted to 48 kHz 16-bit stereo PCM and streamed over ORION_AUDIO_TAP_SOCKET.
+// When no recording is active, the real-time AAudio callback performs only a single atomic load.
+#define _GNU_SOURCE
+#include <aaudio/AAudio.h>
+#include <android/log.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#define TAG "AudioTap"
+#define EXPORT __attribute__((visibility("default")))
+
+namespace {
+
+// 64K stereo 16-bit frames (~1.36s at 48 kHz), power-of-two for lock-free SPSC ring
+constexpr size_t RING_FRAMES = 1u << 16;
+constexpr size_t RING_MASK = RING_FRAMES - 1;
+constexpr int OUT_RATE = 48000;
+
+struct Ring {
+    int16_t data[RING_FRAMES * 2];
+    std::atomic<size_t> head{0};
+    std::atomic<size_t> tail{0};
+
+    void clear() {
+        head.store(0, std::memory_order_relaxed);
+        tail.store(0, std::memory_order_relaxed);
+    }
+
+    // Called from AAudio real-time callback (single producer)
+    void pushFrames(const int16_t *stereo, size_t count) {
+        size_t t = tail.load(std::memory_order_relaxed);
+        size_t h = head.load(std::memory_order_acquire);
+        size_t freeSpace = RING_FRAMES - 1 - (t - h);
+        if (count > freeSpace) count = freeSpace;
+        if (count == 0) return;
+        size_t idx = t & RING_MASK;
+        size_t first = std::min(count, RING_FRAMES - idx);
+        memcpy(data + idx * 2, stereo, first * 4);
+        if (count > first) {
+            memcpy(data, stereo + first * 2, (count - first) * 4);
+        }
+        tail.store(t + count, std::memory_order_release);
+    }
+
+    // Called from sender thread (single consumer)
+    size_t popFrames(int16_t *out, size_t maxFrames) {
+        size_t h = head.load(std::memory_order_relaxed);
+        size_t t = tail.load(std::memory_order_acquire);
+        size_t avail = t - h;
+        if (avail == 0) return 0;
+        size_t take = std::min(avail, maxFrames);
+        size_t idx = h & RING_MASK;
+        size_t first = std::min(take, RING_FRAMES - idx);
+        memcpy(out, data + idx * 2, first * 4);
+        if (take > first) {
+            memcpy(out + first * 2, data, (take - first) * 4);
+        }
+        head.store(h + take, std::memory_order_release);
+        return take;
+    }
+};
+
+struct BuilderConfig {
+    aaudio_direction_t direction = AAUDIO_DIRECTION_OUTPUT;
+    AAudioStream_dataCallback origCb = nullptr;
+    void *origUserData = nullptr;
+};
+
+struct StreamHook {
+    AAudioStream_dataCallback origCb = nullptr;
+    void *origUserData = nullptr;
+    int32_t sampleRate = 48000;
+    int32_t channels = 2;
+    aaudio_format_t format = AAUDIO_FORMAT_PCM_I16;
+    std::vector<int16_t> scratch;
+    double resamplePos = 0.0;
+};
+
+struct RealAAudio {
+    void (*setDirection)(AAudioStreamBuilder *, aaudio_direction_t) = nullptr;
+    void (*setDataCallback)(AAudioStreamBuilder *, AAudioStream_dataCallback, void *) = nullptr;
+    aaudio_result_t (*openStream)(AAudioStreamBuilder *, AAudioStream **) = nullptr;
+    aaudio_result_t (*closeStream)(AAudioStream *) = nullptr;
+    aaudio_result_t (*writeStream)(AAudioStream *, const void *, int32_t, int64_t) = nullptr;
+    int32_t (*getSampleRate)(AAudioStream *) = nullptr;
+    int32_t (*getChannelCount)(AAudioStream *) = nullptr;
+    aaudio_format_t (*getFormat)(AAudioStream *) = nullptr;
+    aaudio_direction_t (*getDirection)(AAudioStream *) = nullptr;
+};
+
+std::mutex gStateLock;
+RealAAudio gReal;
+std::once_flag gInitOnce;
+std::unordered_map<AAudioStreamBuilder *, BuilderConfig> gBuilders;
+std::unordered_map<AAudioStream *, StreamHook *> gStreams;
+
+Ring gRing;
+std::atomic<bool> gConnected{false};
+std::atomic<bool> gHasActiveStream{false};
+std::atomic<bool> gSenderStarted{false};
+pthread_t gSenderThread{};
+std::string gSocketPath;
+
+void *aaudioHandle() {
+    static void *handle = nullptr;
+    if (!handle) handle = dlopen("libaaudio.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!handle) handle = dlopen("libaaudio.so", RTLD_NOW);
+    return handle;
+}
+
+template <typename T>
+void resolveSym(T &out, const char *name) {
+    void *sym = dlsym(RTLD_NEXT, name);
+    if (!sym) {
+        if (void *h = aaudioHandle()) sym = dlsym(h, name);
+    }
+    out = reinterpret_cast<T>(sym);
+}
+
+void initRealAAudio() {
+    resolveSym(gReal.setDirection, "AAudioStreamBuilder_setDirection");
+    resolveSym(gReal.setDataCallback, "AAudioStreamBuilder_setDataCallback");
+    resolveSym(gReal.openStream, "AAudioStreamBuilder_openStream");
+    resolveSym(gReal.closeStream, "AAudioStream_close");
+    resolveSym(gReal.writeStream, "AAudioStream_write");
+    resolveSym(gReal.getSampleRate, "AAudioStream_getSampleRate");
+    resolveSym(gReal.getChannelCount, "AAudioStream_getChannelCount");
+    resolveSym(gReal.getFormat, "AAudioStream_getFormat");
+    resolveSym(gReal.getDirection, "AAudioStream_getDirection");
+    if (const char *p = getenv("ORION_AUDIO_TAP_SOCKET")) {
+        gSocketPath = p;
+    }
+}
+
+void ensureInit() {
+    std::call_once(gInitOnce, initRealAAudio);
+}
+
+void *senderLoop(void *) {
+    int16_t buf[2048 * 2];
+    int sock = -1;
+    while (true) {
+        if (gSocketPath.empty() || !gHasActiveStream.load(std::memory_order_relaxed)) {
+            if (sock >= 0) {
+                close(sock);
+                sock = -1;
+                gConnected.store(false, std::memory_order_release);
+            }
+            usleep(100000);
+            continue;
+        }
+
+        if (sock < 0) {
+            if (access(gSocketPath.c_str(), F_OK) == 0) {
+                int s = socket(AF_UNIX, SOCK_STREAM, 0);
+                if (s >= 0) {
+                    struct sockaddr_un addr{};
+                    addr.sun_family = AF_UNIX;
+                    if (gSocketPath.size() < sizeof(addr.sun_path)) {
+                        memcpy(addr.sun_path, gSocketPath.c_str(), gSocketPath.size() + 1);
+                        if (connect(s, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0) {
+                            gRing.clear();
+                            sock = s;
+                            gConnected.store(true, std::memory_order_release);
+                        } else {
+                            close(s);
+                        }
+                    } else {
+                        close(s);
+                    }
+                }
+            }
+            if (sock < 0) {
+                usleep(100000);
+                continue;
+            }
+        }
+
+        size_t frames = gRing.popFrames(buf, 2048);
+        if (frames == 0) {
+            // Probe socket health occasionally? No, send() fails on peer close; sleep 5ms
+            usleep(5000);
+            continue;
+        }
+
+        const uint8_t *p = reinterpret_cast<const uint8_t *>(buf);
+        size_t bytes = frames * 4;
+        while (bytes > 0) {
+            ssize_t n = send(sock, p, bytes, MSG_NOSIGNAL);
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR) continue;
+                close(sock);
+                sock = -1;
+                gConnected.store(false, std::memory_order_release);
+                break;
+            }
+            p += n;
+            bytes -= static_cast<size_t>(n);
+        }
+    }
+    return nullptr;
+}
+
+void ensureSenderThread() {
+    if (!gSocketPath.empty() && !gSenderStarted.exchange(true)) {
+        pthread_create(&gSenderThread, nullptr, senderLoop, nullptr);
+        pthread_detach(gSenderThread);
+    }
+}
+
+inline int16_t floatToS16(float v) {
+    if (v > 1.0f) v = 1.0f;
+    else if (v < -1.0f) v = -1.0f;
+    return static_cast<int16_t>(lrintf(v * 32767.0f));
+}
+
+void pushConverted(StreamHook *hook, const void *audioData, int32_t numFrames) {
+    if (!hook || !audioData || numFrames <= 0) return;
+    if (!gConnected.load(std::memory_order_relaxed)) return;
+
+    const int ch = hook->channels;
+    const int rate = hook->sampleRate > 0 ? hook->sampleRate : OUT_RATE;
+
+    if (rate == OUT_RATE && ch == 2 && hook->format == AAUDIO_FORMAT_PCM_I16) {
+        gRing.pushFrames(static_cast<const int16_t *>(audioData), static_cast<size_t>(numFrames));
+        return;
+    }
+
+    // First convert input frames to stereo S16LE at source sample rate
+    size_t srcFrames = static_cast<size_t>(numFrames);
+    if (hook->scratch.size() < srcFrames * 2) {
+        // Note: only grows once if needed; usually already sized at openStream
+        hook->scratch.resize(srcFrames * 2);
+    }
+    int16_t *srcStereo = hook->scratch.data();
+
+    if (hook->format == AAUDIO_FORMAT_PCM_FLOAT) {
+        const float *f = static_cast<const float *>(audioData);
+        if (ch == 1) {
+            for (size_t i = 0; i < srcFrames; i++) {
+                int16_t s = floatToS16(f[i]);
+                srcStereo[i * 2] = s;
+                srcStereo[i * 2 + 1] = s;
+            }
+        } else {
+            for (size_t i = 0; i < srcFrames; i++) {
+                srcStereo[i * 2] = floatToS16(f[i * ch]);
+                srcStereo[i * 2 + 1] = floatToS16(f[i * ch + 1]);
+            }
+        }
+    } else if (hook->format == AAUDIO_FORMAT_PCM_I16) {
+        const int16_t *s16 = static_cast<const int16_t *>(audioData);
+        if (ch == 1) {
+            for (size_t i = 0; i < srcFrames; i++) {
+                srcStereo[i * 2] = s16[i];
+                srcStereo[i * 2 + 1] = s16[i];
+            }
+        } else {
+            for (size_t i = 0; i < srcFrames; i++) {
+                srcStereo[i * 2] = s16[i * ch];
+                srcStereo[i * 2 + 1] = s16[i * ch + 1];
+            }
+        }
+    } else {
+        return;
+    }
+
+    if (rate == OUT_RATE) {
+        gRing.pushFrames(srcStereo, srcFrames);
+        return;
+    }
+
+    // Simple linear resampling to 48 kHz
+    const double step = static_cast<double>(rate) / OUT_RATE;
+    double pos = hook->resamplePos;
+    int16_t outChunk[256 * 2];
+    size_t outCount = 0;
+    while (pos < static_cast<double>(srcFrames)) {
+        size_t i0 = static_cast<size_t>(pos);
+        size_t i1 = std::min(i0 + 1, srcFrames - 1);
+        double frac = pos - static_cast<double>(i0);
+        outChunk[outCount * 2] = static_cast<int16_t>(srcStereo[i0 * 2] * (1.0 - frac) + srcStereo[i1 * 2] * frac);
+        outChunk[outCount * 2 + 1] = static_cast<int16_t>(srcStereo[i0 * 2 + 1] * (1.0 - frac) + srcStereo[i1 * 2 + 1] * frac);
+        outCount++;
+        if (outCount == 256) {
+            gRing.pushFrames(outChunk, outCount);
+            outCount = 0;
+        }
+        pos += step;
+    }
+    if (outCount > 0) gRing.pushFrames(outChunk, outCount);
+    hook->resamplePos = pos - static_cast<double>(srcFrames);
+    if (hook->resamplePos < 0.0) hook->resamplePos = 0.0;
+}
+
+aaudio_data_callback_result_t tappedDataCallback(AAudioStream *stream, void *userData, void *audioData, int32_t numFrames) {
+    auto *hook = static_cast<StreamHook *>(userData);
+    aaudio_data_callback_result_t res = hook->origCb(stream, hook->origUserData, audioData, numFrames);
+    if (res == AAUDIO_CALLBACK_RESULT_CONTINUE && numFrames > 0) {
+        pushConverted(hook, audioData, numFrames);
+    }
+    return res;
+}
+
+}  // namespace
+
+extern "C" {
+
+EXPORT void AAudioStreamBuilder_setDirection(AAudioStreamBuilder *builder, aaudio_direction_t direction) {
+    ensureInit();
+    {
+        std::lock_guard<std::mutex> g(gStateLock);
+        gBuilders[builder].direction = direction;
+    }
+    if (gReal.setDirection) gReal.setDirection(builder, direction);
+}
+
+EXPORT void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *builder, AAudioStream_dataCallback callback, void *userData) {
+    ensureInit();
+    {
+        std::lock_guard<std::mutex> g(gStateLock);
+        gBuilders[builder].origCb = callback;
+        gBuilders[builder].origUserData = userData;
+    }
+    if (gReal.setDataCallback) gReal.setDataCallback(builder, callback, userData);
+}
+
+EXPORT aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *builder, AAudioStream **stream) {
+    ensureInit();
+    if (!gReal.openStream) return AAUDIO_ERROR_UNAVAILABLE;
+
+    BuilderConfig cfg;
+    bool haveCfg = false;
+    {
+        std::lock_guard<std::mutex> g(gStateLock);
+        auto it = gBuilders.find(builder);
+        if (it != gBuilders.end()) {
+            cfg = it->second;
+            haveCfg = true;
+            gBuilders.erase(it);
+        }
+    }
+
+    StreamHook *hook = nullptr;
+    if (haveCfg && cfg.direction == AAUDIO_DIRECTION_OUTPUT && cfg.origCb != nullptr && !gSocketPath.empty() && gReal.setDataCallback) {
+        hook = new StreamHook();
+        hook->origCb = cfg.origCb;
+        hook->origUserData = cfg.origUserData;
+        gReal.setDataCallback(builder, tappedDataCallback, hook);
+    }
+
+    aaudio_result_t rc = gReal.openStream(builder, stream);
+    if (rc != AAUDIO_OK || !stream || !*stream) {
+        delete hook;
+        return rc;
+    }
+
+    aaudio_direction_t dir = gReal.getDirection ? gReal.getDirection(*stream) : cfg.direction;
+    if (dir != AAUDIO_DIRECTION_OUTPUT || gSocketPath.empty()) {
+        delete hook;
+        return rc;
+    }
+
+    if (!hook) {
+        hook = new StreamHook();
+    }
+    hook->sampleRate = gReal.getSampleRate ? gReal.getSampleRate(*stream) : OUT_RATE;
+    hook->channels = gReal.getChannelCount ? gReal.getChannelCount(*stream) : 2;
+    hook->format = gReal.getFormat ? gReal.getFormat(*stream) : AAUDIO_FORMAT_PCM_I16;
+    hook->scratch.resize(4096 * 2);
+
+    {
+        std::lock_guard<std::mutex> g(gStateLock);
+        gStreams[*stream] = hook;
+        gHasActiveStream.store(true, std::memory_order_release);
+    }
+    ensureSenderThread();
+    __android_log_print(ANDROID_LOG_INFO, TAG, "hooked AAudio output stream: rate=%d ch=%d fmt=%d", hook->sampleRate, hook->channels, hook->format);
+    return rc;
+}
+
+EXPORT aaudio_result_t AAudioStream_write(AAudioStream *stream, const void *buffer, int32_t numFrames, int64_t timeoutNanoseconds) {
+    ensureInit();
+    aaudio_result_t written = gReal.writeStream ? gReal.writeStream(stream, buffer, numFrames, timeoutNanoseconds) : AAUDIO_ERROR_UNAVAILABLE;
+    if (written > 0 && gConnected.load(std::memory_order_relaxed)) {
+        StreamHook *hook = nullptr;
+        {
+            std::lock_guard<std::mutex> g(gStateLock);
+            auto it = gStreams.find(stream);
+            if (it != gStreams.end()) hook = it->second;
+        }
+        if (hook && hook->origCb == nullptr) {
+            pushConverted(hook, buffer, written);
+        }
+    }
+    return written;
+}
+
+EXPORT aaudio_result_t AAudioStream_close(AAudioStream *stream) {
+    ensureInit();
+    StreamHook *hook = nullptr;
+    {
+        std::lock_guard<std::mutex> g(gStateLock);
+        auto it = gStreams.find(stream);
+        if (it != gStreams.end()) {
+            hook = it->second;
+            gStreams.erase(it);
+        }
+        gHasActiveStream.store(!gStreams.empty(), std::memory_order_release);
+    }
+    aaudio_result_t rc = gReal.closeStream ? gReal.closeStream(stream) : AAUDIO_OK;
+    delete hook;
+    return rc;
+}
+
+}  // extern "C"

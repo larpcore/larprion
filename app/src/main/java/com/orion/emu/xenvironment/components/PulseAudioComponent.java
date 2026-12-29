@@ -29,7 +29,7 @@ import java.util.List;
  * Hosts Bannerlator's PulseAudio 13.0 daemon with adaptive AAudio sink, live sink recovery via
  * pasink, and optional on-demand microphone capture via module-pipe-source.
  */
-public class PulseAudioComponent extends EnvironmentComponent {
+public class PulseAudioComponent extends EnvironmentComponent implements com.orion.emu.widget.GameRecorder.AudioTap {
     private static final String TAG = "PulseAudioComponent";
     private static final String PREFS_NAME = "banner_audio_pulseaudio";
     private static final String DEFAULT_SINK = "AAudioSink";
@@ -63,6 +63,190 @@ public class PulseAudioComponent extends EnvironmentComponent {
     private static native int nativeRecreateSink(String pulseDir, String server, String newSinkName, String extraArgs, int unloadModuleIdx);
 
     private static native int nativeHasSourceOutputs(String pulseDir, String server);
+
+    // ---- in-game recording: the game's sound. The pulseaudio pack has no module-pipe-sink / module-loopback and no pacat, so the app reads the
+    // monitor of the output itself, through the pack's libpulse-simple (native, pulse_tap.cpp).
+
+    private static boolean nativeTapAvailable;
+    static {
+        try {
+            System.loadLibrary("orion");
+            nativeTapAvailable = true;
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "native library not loaded: " + e);
+        }
+    }
+
+    private static native long nativeOpenTap(String pulseDir, String server, String device);
+    private static native int nativeReadTap(long handle, byte[] buffer, int length);
+    private static native void nativeCloseTap(long handle);
+    private static native String nativeLastError();
+
+    private volatile String lastTapError = "";
+    private TapSession tapSession;
+
+    public String getLastTapError() {
+        return lastTapError;
+    }
+
+    /** One recording of the game's sound: a thread reading the monitor, and the buffer it fills. */
+    private static final class TapSession {
+        final long handle;
+        final RingInput ring = new RingInput();
+        volatile boolean stopped;
+        Thread thread;
+
+        TapSession(long handle) {
+            this.handle = handle;
+        }
+    }
+
+    /** The newest 64 KB of sound; when the reader falls behind, the oldest is dropped (always in whole 4-byte frames). */
+    private static final class RingInput extends InputStream {
+        private final byte[] buf = new byte[1 << 16];
+        private int head, size;
+        private boolean closed;
+
+        synchronized void push(byte[] data, int length) {
+            if (closed) return;
+            int over = size + length - buf.length;
+            if (over > 0) {
+                over = (over + 3) & ~3;
+                head = (head + over) % buf.length;
+                size -= over;
+            }
+            int tail = (head + size) % buf.length;
+            int first = Math.min(length, buf.length - tail);
+            System.arraycopy(data, 0, buf, tail, first);
+            System.arraycopy(data, first, buf, 0, length - first);
+            size += length;
+            notifyAll();
+        }
+
+        @Override
+        public synchronized int available() {
+            return size;
+        }
+
+        @Override
+        public synchronized int read(byte[] out, int off, int len) throws IOException {
+            while (size == 0 && !closed) {
+                try {
+                    wait(100);
+                } catch (InterruptedException e) {
+                    throw new java.io.InterruptedIOException();
+                }
+            }
+            if (size == 0) return -1;
+            int n = Math.min(len, size);
+            int first = Math.min(n, buf.length - head);
+            System.arraycopy(buf, head, out, off, first);
+            System.arraycopy(buf, 0, out, off + first, n - first);
+            head = (head + n) % buf.length;
+            size -= n;
+            return n;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : (one[0] & 0xff);
+        }
+
+        @Override
+        public synchronized void close() {
+            closed = true;
+            notifyAll();
+        }
+    }
+
+    /** pactl against this PulseAudio: its output on success, null on failure. */
+    private String pactl(String... args) {
+        File dir = new File(context.getFilesDir(), "pulseaudio");
+        java.util.List<String> command = new ArrayList<>();
+        command.add(new File(dir, "pactl").getAbsolutePath());
+        command.add("--server=unix:" + socketConfig.path);
+        command.addAll(java.util.Arrays.asList(args));
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.environment().put("LD_LIBRARY_PATH", new File(dir, "modules") + ":" + dir);
+        builder.environment().put("HOME", dir.getAbsolutePath());
+        java.lang.Process process = null;
+        try {
+            process = builder.start();
+            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()));
+            StringBuilder out = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) out.append(line).append('\n');
+            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) || process.exitValue() != 0) return null;
+            return out.toString();
+        } catch (IOException | InterruptedException e) {
+            Log.w(TAG, "pactl " + String.join(" ", args) + ": " + e.getMessage());
+            return null;
+        } finally {
+            if (process != null) process.destroy();
+        }
+    }
+
+    /** What the game plays comes out of the output's monitor (AAudioSink.monitor here), whatever it is called here. */
+    private String findMonitorSource() {
+        String sources = pactl("list", "short", "sources");
+        if (sources != null) {
+            for (String row : sources.split("\n")) {
+                String[] columns = row.trim().split("\\s+");
+                if (columns.length >= 2 && columns[1].endsWith(".monitor")) return columns[1];
+            }
+        }
+        return DEFAULT_SINK + ".monitor";
+    }
+
+    /**
+     * A stream of what the game plays, as raw 48 kHz 16-bit stereo (read it in whole 4-byte frames; available() says what is there). Null when
+     * it cannot be opened; getLastTapError() says why.
+     */
+    public synchronized InputStream openRecordingTap() {
+        stopRecordingTap();
+        lastTapError = "";
+        if (!nativeTapAvailable) {
+            lastTapError = "the native sound tap is not loaded";
+            return null;
+        }
+        String monitor = findMonitorSource();
+        long handle = nativeOpenTap(new File(context.getFilesDir(), "pulseaudio").getAbsolutePath(), "unix:" + socketConfig.path, monitor);
+        if (handle == 0) {
+            lastTapError = "monitor=" + monitor + "\n" + nativeLastError();
+            Log.w(TAG, lastTapError);
+            return null;
+        }
+        final TapSession session = new TapSession(handle);
+        session.thread = new Thread(() -> {
+            byte[] chunk = new byte[4096];
+            while (!session.stopped) {
+                int n = nativeReadTap(session.handle, chunk, chunk.length);      // waits for the next 21 ms of sound
+                if (n <= 0) {
+                    if (!session.stopped) Log.w(TAG, "sound tap ended: " + nativeLastError());
+                    break;
+                }
+                session.ring.push(chunk, n);
+            }
+        }, "PulseTap");
+        session.thread.setDaemon(true);
+        session.thread.start();
+        tapSession = session;
+        return session.ring;
+    }
+
+    public synchronized void stopRecordingTap() {
+        TapSession session = tapSession;
+        tapSession = null;
+        if (session == null) return;
+        session.stopped = true;
+        try {
+            session.thread.join(400);
+        } catch (InterruptedException ignored) {
+        }
+        nativeCloseTap(session.handle);     // if the thread is still inside a read, that read frees the stream when it returns
+        session.ring.close();
+    }
 
     public PulseAudioComponent(UnixSocketConfig socketConfig, Context context, EnvVars envVars, File micPipe) {
         this.socketConfig = socketConfig;
