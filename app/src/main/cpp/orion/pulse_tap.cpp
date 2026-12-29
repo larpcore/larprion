@@ -135,10 +135,7 @@ bool loadLibraries(const std::string &dir) {
     SYM(context_unref, "pa_context_unref")
     SYM(context_set_state_callback, "pa_context_set_state_callback")
     SYM(context_get_state, "pa_context_get_state")
-    SYM(context_get_server_info, "pa_context_get_server_info")
-    SYM(context_get_source_info_list, "pa_context_get_source_info_list")
-    SYM(operation_get_state, "pa_operation_get_state")
-    SYM(operation_unref, "pa_operation_unref")
+    // pa_context_get_server_info / get_source_info_list and pa_operation_* were only for monitor discovery (removed)
     SYM(stream_new, "pa_stream_new")
     SYM(stream_connect_record, "pa_stream_connect_record")
     SYM(stream_disconnect, "pa_stream_disconnect")
@@ -209,46 +206,9 @@ void stream_read_cb(void *stream, size_t /*nbytes*/, void *userdata) {
 
 void state_cb(void * /*what*/, void *userdata) { wake((Tap *) userdata); }
 
-struct Discover {
-    std::string defaultSink;
-    std::string firstMonitor;
-    bool wantMonitor = false;
-    std::string wanted;
-    std::string guess;
-    bool guessFound = false;
-};
-
-void server_info_cb(void * /*ctx*/, const void *info, void *userdata) {
-    if (!info) return;
-    Discover *d = (Discover *) userdata;
-    const char *sink = *(const char *const *) ((const uint8_t *) info + 32);    // pa_server_info.default_sink_name
-    if (sink) d->defaultSink = sink;
-}
-
-void source_info_cb(void * /*ctx*/, const void *info, int eol, void *userdata) {
-    if (eol || !info) return;
-    Discover *d = (Discover *) userdata;
-    const char *name = *(const char *const *) ((const uint8_t *) info + 8);     // pa_source_info.name (after uint32 index)
-    if (!name) return;
-    size_t len = strlen(name);
-    if (name == d->guess) d->guessFound = true;
-    if (len > 8 && strcmp(name + len - 8, ".monitor") == 0) {
-        if (d->firstMonitor.empty()) d->firstMonitor = name;
-        if (name == d->wanted) d->wantMonitor = true;
-    }
-}
-
-// waits (mainloop locked by the caller) until the operation leaves RUNNING (0) or the watchdog marks failure
-void waitOperation(Tap *tap, void *op) {
-    while (op && gApi.operation_get_state(op) == 0) {
-        {
-            std::lock_guard<std::mutex> g(tap->m);
-            if (tap->failed) break;
-        }
-        gApi.mainloop_wait(tap->mainloop);
-    }
-    if (op) gApi.operation_unref(op);
-}
+// No monitor discovery by introspection: parsing pa_server_info/pa_source_info by hand-written offsets segfaulted
+// on PA 13 (a sample_spec read as a string pointer). The caller (PulseAudioComponent) created the sink and knows
+// its name across recoveries, so it passes the monitor name in directly.
 
 void closeTap(Tap *tap) {
     {
@@ -330,16 +290,8 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
         gApi.mainloop_wait(tap->mainloop);
     }
 
-    // which monitor to record: the default sink's, else the caller's guess if it exists, else the first monitor there is
-    Discover discover;
-    waitOperation(tap, gApi.context_get_server_info(tap->ctx, server_info_cb, &discover));
-    if (!discover.defaultSink.empty()) discover.wanted = discover.defaultSink + ".monitor";
-    discover.guess = device;
-    waitOperation(tap, gApi.context_get_source_info_list(tap->ctx, source_info_cb, &discover));
-    std::string chosen = discover.wantMonitor ? discover.wanted
-            : discover.guessFound ? device
-            : !discover.firstMonitor.empty() ? discover.firstMonitor
-            : device;
+    if (device.empty()) return fail("no monitor device given");
+    std::string chosen = device;
 
     SampleSpec spec = {3 /* PA_SAMPLE_S16LE */, 48000, 2};
     BufferAttr attr;
@@ -352,8 +304,7 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
     if (gApi.stream_connect_record(tap->stream, chosen.c_str(), &attr, 0) < 0) {
         int e = gApi.context_get_errno ? gApi.context_get_errno(tap->ctx) : 0;
         return fail(std::string("pa_stream_connect_record(") + chosen + ") failed: " + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error")
-                + " (stream state " + std::to_string(gApi.stream_get_state(tap->stream)) + ", default sink '" + discover.defaultSink
-                + "', first monitor '" + discover.firstMonitor + "')");
+                + " (stream state " + std::to_string(gApi.stream_get_state(tap->stream)) + ")");
     }
     while (true) {
         int state = gApi.stream_get_state(tap->stream);

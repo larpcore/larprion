@@ -187,16 +187,12 @@ public class PulseAudioComponent extends EnvironmentComponent implements com.ori
         }
     }
 
-    /** What the game plays comes out of the output's monitor (AAudioSink.monitor here), whatever it is called here. */
+    /** What the game plays comes out of the output's monitor. This component created the sink and tracks its
+     *  current name across route recoveries, so its monitor is known without asking the server (the pack has no pactl). */
     private String findMonitorSource() {
-        String sources = pactl("list", "short", "sources");
-        if (sources != null) {
-            for (String row : sources.split("\n")) {
-                String[] columns = row.trim().split("\\s+");
-                if (columns.length >= 2 && columns[1].endsWith(".monitor")) return columns[1];
-            }
+        synchronized (recoverLock) {
+            return currentSinkName + ".monitor";
         }
-        return DEFAULT_SINK + ".monitor";
     }
 
     /**
