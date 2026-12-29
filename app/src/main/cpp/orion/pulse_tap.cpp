@@ -1,6 +1,7 @@
 // In-game recording, sound: reads what the game plays from PulseAudio's monitor of the output, as raw 48 kHz 16-bit stereo.
-// The pulseaudio pack has the client libraries (libpulse-simple and what it needs) but no module-pipe-sink / module-loopback, and no pacat,
-// so the app talks to the running PulseAudio itself, through those libraries. They are loaded at run time, by path, so nothing is linked.
+// Larprion's pulseaudio pack ships libpulse.so (13.0) but no libpulse-simple.so and no pactl, so this talks to the running
+// PulseAudio through the plain libpulse context/stream API (the same dlopen pattern as pasink.c), loaded at run time by path.
+// The DirectAudio/AAudio socket tap below shares this file (it is part of the app's "orion" library, unlike audiotap.cpp).
 #include <jni.h>
 #include <android/log.h>
 #include <dlfcn.h>
@@ -14,8 +15,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #define TAG "PulseTap"
 
@@ -23,28 +28,60 @@ namespace {
 struct SampleSpec { int format; uint32_t rate; uint8_t channels; };                 // pa_sample_spec
 struct BufferAttr { uint32_t maxlength, tlength, prebuf, minreq, fragsize; };        // pa_buffer_attr
 
-typedef void *(*SimpleNew)(const char *server, const char *name, int dir, const char *dev, const char *stream,
-                           const SampleSpec *spec, const void *map, const BufferAttr *attr, int *error);
-typedef int (*SimpleRead)(void *simple, void *data, size_t bytes, int *error);
-typedef void (*SimpleFree)(void *simple);
-typedef const char *(*StrError)(int error);
+typedef void *(*MainloopNew)(void);
+typedef int (*MainloopStart)(void *);
+typedef void (*MainloopVoid)(void *);
+typedef void *(*MainloopGetApi)(void *);
+typedef void (*MainloopSignal)(void *, int);
+typedef void *(*ContextNew)(void *, const char *);
+typedef int (*ContextConnect)(void *, const char *, int, void *);
+typedef void (*ContextVoid)(void *);
+typedef void (*ContextSetStateCb)(void *, void (*)(void *, void *), void *);
+typedef int (*ContextGetState)(void *);
+typedef int (*ContextGetErrno)(void *);
+typedef void *(*ContextGetInfo)(void *, void (*)(void *, const void *, void *), void *);
+typedef void *(*ContextGetSourceInfoList)(void *, void (*)(void *, const void *, int, void *), void *);
+typedef int (*OperationGetState)(void *);
+typedef void *(*StreamNew)(void *, const char *, const SampleSpec *, const void *);
+typedef int (*StreamConnectRecord)(void *, const char *, const BufferAttr *, int);
+typedef void (*StreamSetReadCb)(void *, void (*)(void *, size_t, void *), void *);
+typedef void (*StreamSetStateCb)(void *, void (*)(void *, void *), void *);
+typedef int (*StreamPeek)(void *, void **, size_t *);
+typedef int (*StreamDrop)(void *);
+typedef const char *(*StrError)(int);
+
+struct Api {
+    MainloopNew mainloop_new = nullptr;
+    MainloopStart mainloop_start = nullptr;
+    MainloopVoid mainloop_stop = nullptr, mainloop_free = nullptr, mainloop_lock = nullptr,
+                 mainloop_unlock = nullptr, mainloop_wait = nullptr;
+    MainloopSignal mainloop_signal = nullptr;
+    MainloopGetApi mainloop_get_api = nullptr;
+    ContextNew context_new = nullptr;
+    ContextConnect context_connect = nullptr;
+    ContextVoid context_disconnect = nullptr, context_unref = nullptr;
+    ContextSetStateCb context_set_state_callback = nullptr;
+    ContextGetState context_get_state = nullptr;
+    ContextGetErrno context_get_errno = nullptr;
+    ContextGetInfo context_get_server_info = nullptr;
+    ContextGetSourceInfoList context_get_source_info_list = nullptr;
+    OperationGetState operation_get_state = nullptr;
+    ContextVoid operation_unref = nullptr;
+    StreamNew stream_new = nullptr;
+    StreamConnectRecord stream_connect_record = nullptr;
+    ContextVoid stream_disconnect = nullptr, stream_unref = nullptr;
+    ContextGetState stream_get_state = nullptr;
+    StreamSetReadCb stream_set_read_callback = nullptr;
+    StreamSetStateCb stream_set_state_callback = nullptr;
+    StreamPeek stream_peek = nullptr;
+    StreamDrop stream_drop = nullptr;
+    StrError pa_strerror = nullptr;
+};
 
 std::mutex gLock;
 bool gLoaded = false;
-SimpleNew pSimpleNew = nullptr;
-SimpleRead pSimpleRead = nullptr;
-SimpleFree pSimpleFree = nullptr;
-StrError pStrError = nullptr;
+Api gApi;
 std::string gError;
-
-// One open recording. The struct is never deleted (a few bytes per recording): a thread that is still inside pa_simple_read when the recording is
-// closed then never touches freed memory. Whoever is last out frees the pa_simple.
-struct Tap {
-    std::mutex m;
-    void *simple = nullptr;
-    bool inRead = false;
-    bool closing = false;
-};
 
 void setError(const std::string &text) {
     std::lock_guard<std::mutex> g(gLock);
@@ -60,49 +97,164 @@ std::string toString(JNIEnv *env, jstring s) {
     return out;
 }
 
+template <typename T>
+bool sym(void *h, T &out, const char *name) {
+    out = (T) dlsym(h, name);
+    return out != nullptr;
+}
+
 bool loadLibraries(const std::string &dir) {
     std::lock_guard<std::mutex> g(gLock);
     if (gLoaded) return true;
 
-    // libc++_shared.so: the app's own copy is used when it has one (the libraries find it by name); otherwise the pack's
-    // libpulsecommon/libpulsecore-13.0: larprion's PulseAudio pack is 13.0 where Orion-team's is 17.0; both are tried (a missing one is skipped)
-    const char *names[] = {"libc++_shared.so", "libcharset.so", "libiconv.so", "libltdl.so", "libtermux-platform-ns.so", "libsndfile.so",
-                           "libpulsecommon-17.0.so", "libpulsecommon-13.0.so", "libpulsecore-13.0.so", "libpulse.so", "libpulse-simple.so"};
-    const int count = sizeof(names) / sizeof(names[0]);
-    bool done[count] = {};
-    done[0] = dlopen("libc++_shared.so", RTLD_NOW | RTLD_NOLOAD) != nullptr;
-    void *simpleHandle = nullptr;
-    std::string lastError;
-    for (int pass = 0; pass < 3; pass++) {                  // a library that needs another one that comes later in the list works on the next pass
-        for (int i = 0; i < count; i++) {
-            if (done[i]) continue;
-            std::string path = dir + "/" + names[i];
-            void *h = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
-            if (h) {
-                done[i] = true;
-                if (i == count - 1) simpleHandle = h;
-            } else {
-                const char *e = dlerror();
-                lastError = std::string(names[i]) + ": " + (e ? e : "?");
-            }
-        }
-    }
-    if (!simpleHandle) {
-        gError = "could not load libpulse-simple: " + lastError;
+    // the pack's own copies, by path (libpulsecommon-13.0 is larprion's; 17.0 is Orion-team's: whichever loads is fine)
+    const char *names[] = {"libsndfile.so", "libpulsecommon-17.0.so", "libpulsecommon-13.0.so", "libpulsecore-13.0.so"};
+    for (const char *name : names)
+        dlopen((dir + "/" + name).c_str(), RTLD_NOW | RTLD_GLOBAL);
+    void *pulse = dlopen((dir + "/libpulse.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!pulse) {
+        gError = std::string("could not load libpulse.so: ") + (dlerror() ? dlerror() : "?");
         __android_log_print(ANDROID_LOG_WARN, TAG, "%s", gError.c_str());
         return false;
     }
-    pSimpleNew = (SimpleNew) dlsym(simpleHandle, "pa_simple_new");
-    pSimpleRead = (SimpleRead) dlsym(simpleHandle, "pa_simple_read");
-    pSimpleFree = (SimpleFree) dlsym(simpleHandle, "pa_simple_free");
-    void *pulse = dlopen((dir + "/libpulse.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
-    pStrError = pulse ? (StrError) dlsym(pulse, "pa_strerror") : nullptr;
-    if (!pSimpleNew || !pSimpleRead || !pSimpleFree) {
-        gError = "libpulse-simple has no pa_simple_new / pa_simple_read / pa_simple_free";
-        return false;
-    }
+#define SYM(field, name) if (!sym(pulse, gApi.field, name)) { gError = std::string("libpulse.so has no ") + name; return false; }
+    SYM(mainloop_new, "pa_threaded_mainloop_new")
+    SYM(mainloop_start, "pa_threaded_mainloop_start")
+    SYM(mainloop_stop, "pa_threaded_mainloop_stop")
+    SYM(mainloop_free, "pa_threaded_mainloop_free")
+    SYM(mainloop_lock, "pa_threaded_mainloop_lock")
+    SYM(mainloop_unlock, "pa_threaded_mainloop_unlock")
+    SYM(mainloop_wait, "pa_threaded_mainloop_wait")
+    SYM(mainloop_signal, "pa_threaded_mainloop_signal")
+    SYM(mainloop_get_api, "pa_threaded_mainloop_get_api")
+    SYM(context_new, "pa_context_new")
+    SYM(context_connect, "pa_context_connect")
+    SYM(context_disconnect, "pa_context_disconnect")
+    SYM(context_unref, "pa_context_unref")
+    SYM(context_set_state_callback, "pa_context_set_state_callback")
+    SYM(context_get_state, "pa_context_get_state")
+    SYM(context_get_server_info, "pa_context_get_server_info")
+    SYM(context_get_source_info_list, "pa_context_get_source_info_list")
+    SYM(operation_get_state, "pa_operation_get_state")
+    SYM(operation_unref, "pa_operation_unref")
+    SYM(stream_new, "pa_stream_new")
+    SYM(stream_connect_record, "pa_stream_connect_record")
+    SYM(stream_disconnect, "pa_stream_disconnect")
+    SYM(stream_unref, "pa_stream_unref")
+    SYM(stream_get_state, "pa_stream_get_state")
+    SYM(stream_set_read_callback, "pa_stream_set_read_callback")
+    SYM(stream_set_state_callback, "pa_stream_set_state_callback")
+    SYM(stream_peek, "pa_stream_peek")
+    SYM(stream_drop, "pa_stream_drop")
+#undef SYM
+    sym(pulse, gApi.context_get_errno, "pa_context_get_errno");          // optional
+    sym(pulse, gApi.pa_strerror, "pa_strerror");                          // optional
     gLoaded = true;
     return true;
+}
+
+// One open recording, fed by the stream's read callback into a ring the reader thread drains.
+// Never deleted (a few bytes per recording): a thread still inside a read when closed must not touch freed memory.
+struct Tap {
+    void *mainloop = nullptr;
+    void *ctx = nullptr;
+    void *stream = nullptr;
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<uint8_t> ring = std::vector<uint8_t>(1 << 18);
+    size_t head = 0, size = 0;
+    bool closing = false, failed = false, openDone = false;
+
+    void push(const uint8_t *data, size_t n) {
+        std::lock_guard<std::mutex> g(m);
+        if (closing) return;
+        size_t over = size + n - ring.size();
+        if (over > 0) {
+            over = (over + 3) & ~3u;
+            head = (head + over) % ring.size();
+            size -= over;
+        }
+        size_t tail = (head + size) % ring.size();
+        size_t first = std::min(n, ring.size() - tail);
+        memcpy(ring.data() + tail, data, first);
+        memcpy(ring.data(), data + first, n - first);
+        size += n;
+        cv.notify_all();
+    }
+};
+
+void wake(Tap *tap) {
+    if (tap->mainloop) gApi.mainloop_signal(tap->mainloop, 0);
+}
+
+void stream_read_cb(void *stream, size_t /*nbytes*/, void *userdata) {
+    Tap *tap = (Tap *) userdata;
+    void *data = nullptr;
+    size_t n = 0;
+    while (gApi.stream_peek(stream, &data, &n) == 0 && data != nullptr && n > 0) {
+        tap->push((const uint8_t *) data, n);
+        if (gApi.stream_drop(stream) != 0) break;
+    }
+}
+
+void state_cb(void * /*what*/, void *userdata) { wake((Tap *) userdata); }
+
+struct Discover {
+    std::string defaultSink;
+    std::string firstMonitor;
+    bool wantMonitor = false;
+    std::string wanted;
+    std::string guess;
+    bool guessFound = false;
+};
+
+void server_info_cb(void * /*ctx*/, const void *info, void *userdata) {
+    if (!info) return;
+    Discover *d = (Discover *) userdata;
+    const char *sink = *(const char *const *) ((const uint8_t *) info + 32);    // pa_server_info.default_sink_name
+    if (sink) d->defaultSink = sink;
+}
+
+void source_info_cb(void * /*ctx*/, const void *info, int eol, void *userdata) {
+    if (eol || !info) return;
+    Discover *d = (Discover *) userdata;
+    const char *name = *(const char *const *) ((const uint8_t *) info + 8);     // pa_source_info.name (after uint32 index)
+    if (!name) return;
+    size_t len = strlen(name);
+    if (name == d->guess) d->guessFound = true;
+    if (len > 8 && strcmp(name + len - 8, ".monitor") == 0) {
+        if (d->firstMonitor.empty()) d->firstMonitor = name;
+        if (name == d->wanted) d->wantMonitor = true;
+    }
+}
+
+// waits (mainloop locked by the caller) until the operation leaves RUNNING (0) or the watchdog marks failure
+void waitOperation(Tap *tap, void *op) {
+    while (op && gApi.operation_get_state(op) == 0) {
+        {
+            std::lock_guard<std::mutex> g(tap->m);
+            if (tap->failed) break;
+        }
+        gApi.mainloop_wait(tap->mainloop);
+    }
+    if (op) gApi.operation_unref(op);
+}
+
+void closeTap(Tap *tap) {
+    {
+        std::lock_guard<std::mutex> g(tap->m);
+        tap->closing = true;
+    }
+    tap->cv.notify_all();
+    if (tap->mainloop) {
+        gApi.mainloop_lock(tap->mainloop);
+        if (tap->stream) { gApi.stream_disconnect(tap->stream); gApi.stream_unref(tap->stream); tap->stream = nullptr; }
+        if (tap->ctx) { gApi.context_disconnect(tap->ctx); gApi.context_unref(tap->ctx); tap->ctx = nullptr; }
+        gApi.mainloop_unlock(tap->mainloop);
+        gApi.mainloop_stop(tap->mainloop);
+        gApi.mainloop_free(tap->mainloop);
+        tap->mainloop = nullptr;
+    }
 }
 }  // namespace
 
@@ -119,71 +271,124 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
     }
     setenv("PULSE_CLIENTCONFIG", conf.c_str(), 1);
 
+    Tap *tap = new Tap();                   // leaked on close, deliberately (see Tap)
+    tap->mainloop = gApi.mainloop_new();
+    if (!tap->mainloop || gApi.mainloop_start(tap->mainloop) < 0) {
+        setError("could not start a PulseAudio mainloop");
+        closeTap(tap);
+        return 0;
+    }
+    // the threaded mainloop's wait has no timeout: a watchdog wakes the waits below after 5 s
+    std::thread([tap] {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        {
+            std::lock_guard<std::mutex> g(tap->m);
+            if (!tap->openDone) tap->failed = true;
+        }
+        wake(tap);
+        tap->cv.notify_all();
+    }).detach();
+
+    gApi.mainloop_lock(tap->mainloop);
+    auto fail = [&](const std::string &why) {
+        gApi.mainloop_unlock(tap->mainloop);
+        setError(why);
+        closeTap(tap);
+        return (jlong) 0;
+    };
+
+    tap->ctx = gApi.context_new(gApi.mainloop_get_api(tap->mainloop), "Orion recorder");
+    if (!tap->ctx) return fail("pa_context_new failed");
+    gApi.context_set_state_callback(tap->ctx, state_cb, tap);
+    if (gApi.context_connect(tap->ctx, server.c_str(), 0, nullptr) < 0)
+        return fail("pa_context_connect failed");
+
+    while (true) {
+        int state = gApi.context_get_state(tap->ctx);
+        if (state == 3 /* PA_CONTEXT_READY */) break;
+        if (state == 4 /* FAILED */ || state == 5 /* TERMINATED */) {
+            int e = gApi.context_get_errno ? gApi.context_get_errno(tap->ctx) : 0;
+            return fail(std::string("connecting to PulseAudio failed: ") + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error"));
+        }
+        {
+            std::lock_guard<std::mutex> g(tap->m);
+            if (tap->failed) return fail("connecting to PulseAudio timed out");
+        }
+        gApi.mainloop_wait(tap->mainloop);
+    }
+
+    // which monitor to record: the default sink's, else the caller's guess if it exists, else the first monitor there is
+    Discover discover;
+    waitOperation(tap, gApi.context_get_server_info(tap->ctx, server_info_cb, &discover));
+    if (!discover.defaultSink.empty()) discover.wanted = discover.defaultSink + ".monitor";
+    discover.guess = device;
+    waitOperation(tap, gApi.context_get_source_info_list(tap->ctx, source_info_cb, &discover));
+    std::string chosen = discover.wantMonitor ? discover.wanted
+            : discover.guessFound ? device
+            : !discover.firstMonitor.empty() ? discover.firstMonitor
+            : device;
+
     SampleSpec spec = {3 /* PA_SAMPLE_S16LE */, 48000, 2};
     BufferAttr attr;
     attr.maxlength = attr.tlength = attr.prebuf = attr.minreq = (uint32_t) -1;     // the server's choice
     attr.fragsize = 4096;                                                           // 1024 frames: about 21 ms a read
-    int error = 0;
-    void *simple = pSimpleNew(server.c_str(), "Orion recorder", 2 /* PA_STREAM_RECORD */, device.c_str(), "game sound", &spec, nullptr, &attr, &error);
-    if (!simple) {
-        setError(std::string("pa_simple_new(") + device + ") failed: " + (pStrError ? pStrError(error) : "error " + std::to_string(error)));
-        return 0;
+    tap->stream = gApi.stream_new(tap->ctx, "game sound", &spec, nullptr);
+    if (!tap->stream) return fail("pa_stream_new failed");
+    gApi.stream_set_state_callback(tap->stream, state_cb, tap);
+    gApi.stream_set_read_callback(tap->stream, stream_read_cb, tap);
+    if (gApi.stream_connect_record(tap->stream, chosen.c_str(), &attr, 0) < 0) {
+        int e = gApi.context_get_errno ? gApi.context_get_errno(tap->ctx) : 0;
+        return fail(std::string("pa_stream_connect_record(") + chosen + ") failed: " + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error"));
     }
-    Tap *tap = new Tap();
-    tap->simple = simple;
+    while (true) {
+        int state = gApi.stream_get_state(tap->stream);
+        if (state == 2 /* PA_STREAM_READY */) break;
+        if (state == 3 /* FAILED */ || state == 4 /* TERMINATED */)
+            return fail(std::string("recording the monitor ") + chosen + " failed");
+        {
+            std::lock_guard<std::mutex> g(tap->m);
+            if (tap->failed) return fail(std::string("recording the monitor ") + chosen + " timed out");
+        }
+        gApi.mainloop_wait(tap->mainloop);
+    }
+
+    {
+        std::lock_guard<std::mutex> g(tap->m);
+        tap->openDone = true;
+    }
+    gApi.mainloop_unlock(tap->mainloop);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "recording monitor %s", chosen.c_str());
     return (jlong) (intptr_t) tap;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeReadTap(JNIEnv *env, jclass, jlong handle, jbyteArray buffer, jint length) {
     Tap *tap = (Tap *) (intptr_t) handle;
-    if (!tap) return -1;
+    if (!tap || length <= 0) return -1;
     uint8_t chunk[8192];
     if (length > (jint) sizeof(chunk)) length = (jint) sizeof(chunk);
-    void *simple;
-    {
-        std::lock_guard<std::mutex> g(tap->m);
-        if (tap->closing || !tap->simple) return -1;
-        tap->inRead = true;
-        simple = tap->simple;
-    }
-    int error = 0;
-    int result = pSimpleRead(simple, chunk, (size_t) length, &error);       // blocks until a fragment is there
-    bool free_it = false;
-    {
-        std::lock_guard<std::mutex> g(tap->m);
-        tap->inRead = false;
-        if (tap->closing && tap->simple) {                                    // closed while we were reading: we are last out
-            tap->simple = nullptr;
-            free_it = true;
-        }
-    }
-    if (free_it) {
-        pSimpleFree(simple);
-        return -1;
-    }
-    if (result < 0) {
-        setError(std::string("pa_simple_read failed: ") + (pStrError ? pStrError(error) : "error " + std::to_string(error)));
-        return -1;
-    }
-    env->SetByteArrayRegion(buffer, 0, length, (const jbyte *) chunk);
-    return length;
+
+    std::unique_lock<std::mutex> lk(tap->m);
+    while (tap->size == 0 && !tap->closing && !tap->failed)
+        tap->cv.wait_for(lk, std::chrono::milliseconds(200));
+    if (tap->size == 0) return -1;
+    size_t n = std::min((size_t) length, tap->size) & ~3u;
+    if (n == 0) return -1;
+    size_t first = std::min(n, tap->ring.size() - tap->head);
+    memcpy(chunk, tap->ring.data() + tap->head, first);
+    memcpy(chunk + first, tap->ring.data(), n - first);
+    tap->head = (tap->head + n) % tap->ring.size();
+    tap->size -= n;
+    lk.unlock();
+    env->SetByteArrayRegion(buffer, 0, (jsize) n, (const jbyte *) chunk);
+    return (jint) n;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeCloseTap(JNIEnv *, jclass, jlong handle) {
     Tap *tap = (Tap *) (intptr_t) handle;
     if (!tap) return;
-    void *simple = nullptr;
-    {
-        std::lock_guard<std::mutex> g(tap->m);
-        tap->closing = true;
-        if (!tap->inRead) {                                                   // nobody is reading: free it here
-            simple = tap->simple;
-            tap->simple = nullptr;
-        }                                                                     // else the reader frees it when its read returns
-    }
-    if (simple) pSimpleFree(simple);
+    closeTap(tap);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
