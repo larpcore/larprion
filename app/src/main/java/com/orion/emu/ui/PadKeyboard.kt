@@ -85,7 +85,7 @@ fun PadKeyboardDialog(onInput: (String) -> Unit, onBackspace: () -> Unit, onClos
             ) {
                 val shape = RoundedCornerShape(20.dp)
                 Column(
-                    Modifier.fillMaxWidth().widthIn(max = (560 * size).dp)
+                    Modifier.widthIn(max = (560 * size).dp).fillMaxWidth()
                         .pointerInput(Unit) { detectTapGestures {} }
                         .background(SheetFill.copy(alpha = opacity), shape)
                         .border(1.dp, InkFaint.copy(alpha = 0.35f * opacity), shape)

@@ -205,12 +205,8 @@ class LibraryActivity : ComponentActivity(), Host {
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (model.padListener?.invoke(event) == true) return true
-        // the stick moves the focus like the cross does; it never arrives as key events by itself
-        val code = Pad.stickKey(event)
-        if (code != 0) {
-            dispatchKeyEvent(KeyEvent(event.downTime, event.eventTime, KeyEvent.ACTION_DOWN, code, 0, 0, event.deviceId, 0, 0, event.source))
-            return true
-        }
+        // the stick moves the focus like the cross does
+        if (Pad.stick(event, { hasWindowFocus() }) { dispatchKeyEvent(it) }) return true
         return super.dispatchGenericMotionEvent(event)
     }
 
