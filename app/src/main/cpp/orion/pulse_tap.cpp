@@ -316,8 +316,8 @@ Java_com_orion_emu_xenvironment_components_PulseAudioComponent_nativeOpenTap(JNI
 
     while (true) {
         int state = gApi.context_get_state(tap->ctx);
-        if (state == 3 /* PA_CONTEXT_READY */) break;
-        if (state == 4 /* FAILED */ || state == 5 /* TERMINATED */) {
+        if (state == 4 /* PA_CONTEXT_READY */) break;
+        if (state == 5 /* FAILED */ || state == 6 /* TERMINATED */) {
             int e = gApi.context_get_errno ? gApi.context_get_errno(tap->ctx) : 0;
             return fail(std::string("connecting to PulseAudio failed: ") + (gApi.pa_strerror ? gApi.pa_strerror(e) : "error"));
         }
