@@ -54,7 +54,7 @@ data class ItchDownload(
             step == Step.EXTRACTING || step == Step.FINISHING || step == Step.OFFLINE
 
     val progress: Float?
-        get() = if ((step == Step.DOWNLOADING || step == Step.PAUSED || step == Step.OFFLINE) && total > 0) {
+        get() = if ((step == Step.DOWNLOADING || step == Step.EXTRACTING || step == Step.PAUSED || step == Step.OFFLINE) && total > 0) {
             (done.toDouble() / total).toFloat().coerceIn(0f, 1f)
         } else null
 }
@@ -251,7 +251,9 @@ object ItchDownloads {
         partial.mkdirs()
         target.parentFile?.mkdirs()
         val room = StatFs(target.parentFile!!.path).availableBytes
-        val needed = if (upload.size > 0) upload.size * 2 + (128L shl 20) else (256L shl 20)
+        // An archive already kept on the same storage does not need its room a second time.
+        val held = if (base(app) == null && archive.isFile) archive.length() else 0L
+        val needed = if (upload.size > 0) (upload.size * 2 - held).coerceAtLeast(0) + (128L shl 20) else (256L shl 20)
         if (room < needed) {
             throw StoreQueue.Hopeless("Not enough space: needs about ${size(needed)} and ${size(room)} is free.")
         }
@@ -262,7 +264,12 @@ object ItchDownloads {
         began()
 
         // A fetch that is already whole (it failed while unpacking) is unpacked again, not fetched again.
-        val bytes = if (upload.size > 0 && archive.length() == upload.size) upload.size else ItchInstaller.download(
+        // The marker covers files whose size itch.io does not list, or lists wrongly, and ties a kept archive to this upload.
+        val whole = File(partial, ".whole")
+        val marker = if (whole.isFile) whole.readText() else null
+        val kept = archive.isFile && (marker == "${upload.id}:${archive.length()}" ||
+            (marker == null && upload.size > 0 && archive.length() == upload.size))
+        val bytes = if (kept) archive.length() else ItchInstaller.download(
             session = session,
             url = downloadUrl,
             destination = archive,
@@ -279,15 +286,28 @@ object ItchDownloads {
             },
         )
 
+        whole.writeText("${upload.id}:${archive.length()}")
+
         if (flag.get()) throw ItchCancelled()
-        update(key) { it.copy(step = ItchDownload.Step.EXTRACTING, done = bytes, total = bytes, speed = 0, secondsLeft = 0) }
+        update(key) { it.copy(step = ItchDownload.Step.EXTRACTING, done = 0, total = 0, speed = 0, secondsLeft = 0) }
         SafeFiles.delete(staging)
-        ItchInstaller.extract(archive, staging) { flag.get() }
+        var shown = -1L
+        ItchInstaller.extract(archive, staging, { flag.get() }) { done, total ->
+            val percent = if (total > 0) done * 100 / total else -1L
+            if (percent != shown) {
+                shown = percent
+                update(key) { it.copy(done = done, total = total) }
+            }
+        }
+        if (ItchInstaller.findExecutables(staging).isEmpty()) {
+            update(key) { it.copy(done = 0, total = 0) }
+            ItchInstaller.unpackNested(staging) { flag.get() }
+        }
 
         if (flag.get()) throw ItchCancelled()
         update(key) { it.copy(step = ItchDownload.Step.FINISHING, speed = 0, secondsLeft = 0) }
         if (ItchInstaller.findExecutables(staging).isEmpty()) {
-            throw StoreQueue.Hopeless("This package contains no Windows executable.")
+            throw StoreQueue.Hopeless("No .exe in ${upload.name}. Open the game and tap Choose another file.")
         }
 
         SafeFiles.delete(target)

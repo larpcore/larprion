@@ -256,8 +256,9 @@ object ItchApi {
         val supported = (windows || !other) && SUPPORTED_EXTENSIONS.any { filename.endsWith(it, ignoreCase = true) }
         if (!supported && !all) return@mapNotNull null
         val id = file.optString("id").takeIf { it.toLongOrNull()?.let { n -> n > 0 } == true } ?: return@mapNotNull null
-        ItchUpload(id, filename.ifBlank { "download-$id" }, file.optLong("size", file.optLong("size_bytes", 0L)), supported)
-    }
+        // Files tagged for Windows go first: the first supported one is what gets installed by default.
+        windows to ItchUpload(id, filename.ifBlank { "download-$id" }, file.optLong("size", file.optLong("size_bytes", 0L)), supported)
+    }.sortedByDescending { it.first }.map { it.second }
 
     fun downloadUrl(game: ItchGame, upload: ItchUpload): String =
         "$BASE/uploads/${upload.id}/download${keyQuery(game)}"

@@ -76,11 +76,13 @@ class EGLRenderer {
         EGLContext context = EGL_NO_CONTEXT;
         DrawableShader *drawableShader = nullptr;
         GsrShader *gsrShader = nullptr;                 // made when the context is OpenGL ES 3.1 or newer and the shader links
+        NisShader *nisShader = nullptr;                 // made when the context is OpenGL ES 3.0 or newer and the shader links
         RcasShader *rcasShader = nullptr;               // made when the context is OpenGL ES 3.0 or newer and the shader links
         AutoFilter::Choice filterChoice = { AutoFilter::Kind::Linear, 2.0f };      // how the windows are shown in this frame
         // the colour presets: the same three programs with the grade in them, made when a preset is first shown (the render thread owns all of this)
         DrawableShader *gradedDrawableShader = nullptr;
         GsrShader *gradedGsrShader = nullptr;
+        NisShader *gradedNisShader = nullptr;
         RcasShader *gradedRcasShader = nullptr;
         DrawableShader *drawShader = nullptr;           // the one of the two drawable programs this frame uses
         bool gradeOn = false;
@@ -276,6 +278,9 @@ class EGLRenderer {
         void setColorGrade(const float *values);
         // what drew the last frame's windows: the filter's AutoFilter::Kind in the low byte, the scale in hundredths above it
         std::atomic<int> drawnFilter { 0 };
+        // the upscaler the player chose for windows shown larger than they are: 0 Snapdragon GSR 1, 1 NVIDIA NIS; NIS sharpness 0..1
+        std::atomic<int> upscaler{0};
+        std::atomic<float> nisSharpness{0.25f};
 
         // frame generation: switched and set from the UI (any thread), counted on the render thread
         std::atomic_bool fgEnabled{false};

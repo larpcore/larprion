@@ -1,5 +1,6 @@
 package com.orion.emu.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +29,7 @@ import androidx.compose.ui.unit.dp
 /** One download of a store as the account page lists it: what it says, how far it is, and what can be done with it. */
 internal class AccountDownload(
     val id: String, val name: String, val line: String, val fraction: Float?, val running: Boolean, val paused: Boolean, val failed: Boolean,
-    val pause: () -> Unit, val resume: () -> Unit, val remove: () -> Unit,
+    val pause: () -> Unit, val resume: () -> Unit, val remove: () -> Unit, val open: (() -> Unit)? = null,
 )
 
 /**
@@ -53,7 +54,7 @@ internal fun AccountBody(
         if (downloads.isNotEmpty()) item {
             SettingsGroup("Downloads", wide) {
                 downloads.forEach { d ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Column(Modifier.fillMaxWidth().then(d.open?.let { open -> Modifier.clickable { open() } } ?: Modifier).padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(d.name, color = Ink, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                         Text(d.line, Modifier.padding(top = 2.dp), color = if (d.failed) Danger else InkSoft, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                         if (d.running || d.paused) StoreBar(d.fraction, Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp).clip(RoundedCornerShape(2.dp)), Color(0x33FFFFFF))

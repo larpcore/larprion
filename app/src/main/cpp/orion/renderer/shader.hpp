@@ -298,6 +298,179 @@ class GsrShader : public Shader {
         GsrShader(bool graded = false);
 };
 
+// The sharp upscaler for the picture that is shown larger than it is: NVIDIA Image Scaling 1.0.3, SDR port (Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES, MIT,
+// https://github.com/NVIDIAGameWorks/NVIDIAImageScaling), as a single fragment pass over the window texture. The 128 filter phases are read from a 256 x 1 RGBA32F
+// texture (nis_coeff.hpp), so the program stays well inside the fragment uniform limits of OpenGL ES 3.0. Needs OpenGL ES 3.0.
+class NisShader : public Shader {
+    private:
+        static constexpr const char *nis_vert = R"GLSL(#version 300 es
+            precision highp float;
+            uniform float xform[6];
+            uniform vec2 viewSize;
+            in vec2 position;
+            out vec2 vUV;
+
+            vec2 applyXForm(vec2 p, float xform[6]) {
+                return vec2(xform[0] * p.x + xform[2] * p.y + xform[4], xform[1] * p.x + xform[3] * p.y + xform[5]);
+            }
+
+            void main() {
+                vUV = position;
+                vec2 transformedPos = applyXForm(position, xform);
+                gl_Position = vec4(2.0 * transformedPos.x / viewSize.x - 1.0, 1.0 - 2.0 * transformedPos.y / viewSize.y, 0.0, 1.0);
+            }
+        )GLSL";
+
+        static constexpr const char *nis_frag = R"GLSL(#version 300 es
+            precision mediump float;
+            precision highp int;
+
+            uniform highp vec4 ViewportInfo;      // 1/w, 1/h, w, h of the window texture
+            uniform mediump sampler2D ps0;
+            uniform highp sampler2D coeffTex;     // 256 x 1 RGBA32F: the filter phases
+            uniform int swap_colors;
+            uniform float sharpness;              // 0..1
+            in highp vec2 vUV;
+            out vec4 fragColor;
+
+            float patch[6][6];
+
+            float tap(int k, int i) {
+                vec4 v = texelFetch(coeffTex, ivec2(k * 2 + i / 4, 0), 0);
+                int c = i % 4;
+                if (c == 0) return v.x;
+                if (c == 1) return v.y;
+                if (c == 2) return v.z;
+                return v.w;
+            }
+
+            vec3 sampleAt(highp vec2 q) {
+                highp vec2 lo = vec2(0.5) * ViewportInfo.xy;
+                q = clamp(q, lo, vec2(1.0) - lo);
+                return textureLod(ps0, q, 0.0).rgb;
+            }
+
+            int phase(float t) {
+                return clamp(int(t * 64.0), 0, 63);
+            }
+
+            vec4 edgeAt(int i, int j) {
+                float a = patch[i - 1][j - 1], b = patch[i - 1][j], c = patch[i - 1][j + 1];
+                float d = patch[i][j - 1], e = patch[i][j + 1];
+                float g = patch[i + 1][j - 1], h = patch[i + 1][j], k = patch[i + 1][j + 1];
+                vec4 grad = abs(vec4(a + b + c - g - h - k, a + d + g - c - e - k, d + a + b - h - k - e, d + g + h - b - c - e));
+                vec2 hi = max(grad.xz, grad.yw);
+                vec2 lo = min(grad.xz, grad.yw);
+                bool axis = hi.x > max(max(lo.x * 2.201171875, lo.y), 0.0625);
+                bool diag = hi.y > max(max(lo.y * 2.201171875, lo.x), 0.0625);
+                vec2 weights = axis && diag ? hi / max(hi.x + hi.y, 0.000001) : vec2(1.0);
+                return vec4(
+                    axis && grad.x >= grad.y ? weights.x : 0.0,
+                    axis && grad.y > grad.x ? weights.x : 0.0,
+                    diag && grad.z >= grad.w ? weights.y : 0.0,
+                    diag && grad.w > grad.z ? weights.y : 0.0
+                );
+            }
+
+            float contrast3(float a, float b, float c) {
+                return max(max(a, b), c) - min(min(a, b), c);
+            }
+
+            float poly(float p[6], float f) {
+                int k = phase(f);
+                float y = 0.0;
+                float usm = 0.0;
+                for (int i = 0; i < 6; i++) {
+                    y += p[i] * tap(k, i);
+                    usm += p[i] * tap(64 + k, i);
+                }
+                float a = contrast3(p[1], p[2], k <= 32 ? p[0] : p[3]);
+                float b = contrast3(p[3], p[4], k <= 32 ? p[2] : p[5]);
+                float lti = 1.0 - clamp((max(a, b) / (min(a, b) + 1.0 / 255.0) - 2.0) / 8.0, 0.0, 1.0);
+                float t = sharpness / 1.5 - 0.5;
+                float m = t * (t >= 0.0 ? 1.25 : 1.0);
+                float n = t * (t >= 0.0 ? 1.25 : 1.75);
+                float dark = 1.0 - clamp((y - 0.45) / 0.45, 0.0, 1.0);
+                float gain = mix(max(0.0, 0.4 + m * 1.2), 1.6 + n * 1.8, dark);
+                float limit = max(0.0, y) * mix(max(0.1, 0.14 + m * 0.32), 0.5 + m * 0.6, dark);
+                return y + clamp(usm * gain, -limit, limit) * lti;
+            }
+
+            float diagonal(float fx, float fy, bool reverse) {
+                // Mirroring Y turns the 135 degree filter into the 45 degree case.
+                int sy = reverse ? -1 : 1;
+                int row = reverse ? 5 : 0;
+                float fyr = reverse ? 1.0 - fy : fy;
+                float t = (fx - fyr) * 0.5;
+                int signX = t >= 0.0 ? 1 : -1;
+                float temp[7];
+                for (int i = 1; i <= 4; i++) {
+                    temp[2 * i - 2] = mix(patch[row + i * sy][i], patch[row + (i - signX) * sy][i + signX], abs(t));
+                    if (i < 4)
+                        temp[2 * i - 1] = mix(patch[row + (i + 1) * sy][i], patch[row + i * sy][i + 1], 0.5 + t);
+                }
+                float u = fx + fyr;
+                float taps[6];
+                int shift = u >= 1.0 ? 1 : 0;
+                for (int i = 0; i < 6; i++)
+                    taps[i] = temp[i + shift];
+                return poly(taps, fract(u));
+            }
+
+            void main() {
+                highp vec2 size = ViewportInfo.zw;
+                highp vec2 pos = vUV * size - 0.5;
+                highp vec2 f = fract(pos);
+                const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+                int kx = phase(f.x);
+                int ky = phase(f.y);
+                float base = 0.0;
+                for (int i = 0; i < 6; i++) {
+                    for (int j = 0; j < 6; j++) {
+                        highp vec2 q = (floor(pos) + vec2(float(j), float(i)) - 1.5) * ViewportInfo.xy;
+                        float y = dot(sampleAt(q), luma);
+                        patch[i][j] = y;
+                        base += y * tap(kx, j) * tap(ky, i);
+                    }
+                }
+                vec4 w = mix(mix(edgeAt(2, 2), edgeAt(2, 3), f.x), mix(edgeAt(3, 2), edgeAt(3, 3), f.x), f.y);
+                float result = base * (1.0 - dot(w, vec4(1.0)));
+                float taps[6];
+                if (w.x > 0.0) {
+                    for (int i = 0; i < 6; i++)
+                        taps[i] = mix(patch[i][2], patch[i][3], f.x);
+                    result += w.x * poly(taps, f.y);
+                }
+                if (w.y > 0.0) {
+                    for (int i = 0; i < 6; i++)
+                        taps[i] = mix(patch[2][i], patch[3][i], f.y);
+                    result += w.y * poly(taps, f.x);
+                }
+                if (w.z > 0.0)
+                    result += w.z * diagonal(f.x, f.y, false);
+                if (w.w > 0.0)
+                    result += w.w * diagonal(f.x, f.y, true);
+                vec3 rgb = sampleAt(vUV);
+                vec3 color = clamp(rgb + (result - dot(rgb, luma)), 0.0, 1.0);
+
+                vec4 outColor = vec4(color, 1.0);
+                if (swap_colors == 1)
+                    outColor.rgba = outColor.bgra;
+#ifdef GRADED
+                outColor.rgb = grade(outColor.rgb, vUV);
+#endif
+                fragColor = outColor;
+            }
+        )GLSL";
+
+    public:
+        NisShader(bool graded = false);
+        ~NisShader() override;
+        GLuint coefficientTexture() const { return coeffTexture; }
+    private:
+        GLuint coeffTexture = 0;
+};
+
 // The light sharpening for what is shown about as large as it is: AMD FidelityFX Super Resolution 1 RCAS (Copyright (c) 2021 Advanced Micro Devices, Inc., MIT), in the five tap
 // form of WinlatorMali's post processing (MIT). OpenGL ES 3.0. On Mali-G615 (malioc): 31 work registers.
 class RcasShader : public Shader {

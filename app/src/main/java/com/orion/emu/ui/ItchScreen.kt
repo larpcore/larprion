@@ -254,7 +254,8 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
                         downloads = downloads.values
                             .filter { it.running || it.step == ItchDownload.Step.PAUSED || it.step == ItchDownload.Step.FAILED }
                             .map { d ->
-                                val item = itch.games?.firstOrNull { it.key == d.key } ?: ItchCatalog.selected(context, d.gameId)
+                                val item = itch.games?.firstOrNull { it.key == d.key }
+                                    ?: ItchCatalog.selected(context, d.gameId) ?: ItchGame(d.gameId, d.name)
                                 AccountDownload(
                                     id = d.key,
                                     name = d.name,
@@ -264,8 +265,12 @@ fun ItchScreen(model: LibraryViewModel, host: Host) {
                                     paused = d.step == ItchDownload.Step.PAUSED,
                                     failed = d.step == ItchDownload.Step.FAILED,
                                     pause = { ItchDownloads.pause(d.key) },
-                                    resume = { item?.let { ItchDownloads.clear(d.key); ItchDownloads.start(context, it) } },
+                                    resume = { ItchDownloads.clear(d.key); ItchDownloads.start(context, item) },
                                     remove = { ItchDownloads.uninstall(context, d.key) { model.refresh() } },
+                                    open = {
+                                        selectedCatalogGame = null
+                                        opened = item
+                                    },
                                 )
                             },
                         onLibrary = { model.showLibrary(LibraryShow.ITCH) },
@@ -786,7 +791,9 @@ private fun ItchDetailsPage(
     onFilter: (ItchBrowseQuery) -> Unit,
 ) {
     val context = LocalContext.current
+    val downloads by ItchDownloads.state.collectAsState()
     var loading by remember(game.id) { mutableStateOf(true) }
+    val download = downloads[game.key]
     val installs by ItchDownloads.installs(context).collectAsState()
     val install = installs[game.key]
     val details by produceState<ItchPage?>(ItchDetails.known(game.id), game.id) {
@@ -818,6 +825,34 @@ private fun ItchDetailsPage(
                         icon = if (install?.finished == true) Icons.Play else Icons.Download,
                         onClick = onInstall,
                     )
+                    if (download != null && download.step != ItchDownload.Step.DONE) {
+                        Text(
+                            itchState(download, install, short = false).orEmpty(),
+                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            color = if (download.step == ItchDownload.Step.FAILED) Danger else InkSoft,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (download.running || download.step == ItchDownload.Step.PAUSED) {
+                            StoreBar(download.progress, Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(6.dp).clip(RoundedCornerShape(3.dp)), Color(0x33FFFFFF))
+                        }
+                        if (download.running) {
+                            Text(
+                                if (download.total > 0) "${ItchDownloads.size(download.done)} of ${ItchDownloads.size(download.total)}" else "${ItchDownloads.size(download.done)} downloaded",
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = InkFaint,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (download.running || download.step == ItchDownload.Step.PAUSED || download.step == ItchDownload.Step.FAILED) {
+                            GlassButton(if (download.running) "Pause" else if (download.step == ItchDownload.Step.FAILED) "Try again" else "Resume") {
+                                if (download.running) ItchDownloads.pause(game.key)
+                                else {
+                                    ItchDownloads.clear(game.key)
+                                    ItchDownloads.start(context, game)
+                                }
+                            }
+                        }
+                    }
                     GlassButton(if (game.free) "Open on itch.io" else "Buy on itch.io", Modifier.fillMaxWidth(), icon = Icons.Link) {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     }
@@ -872,9 +907,11 @@ internal fun itchState(download: ItchDownload?, install: ItchInstall?, short: Bo
                     " · ${ItchDownloads.speed(download.speed)}" +
                         if (download.secondsLeft > 0) " · ${com.orion.emu.steam.SteamDownloads.timeLeft(download.secondsLeft)}" else ""
                 } else ""
-                listOfNotNull("Downloading", percent).joinToString(" · ") + tail
+                // With no listed size there is no percentage, so say how much has arrived.
+                val amount = percent ?: download.done.takeIf { it > 0 }?.let { ItchDownloads.size(it) }
+                listOfNotNull("Downloading", amount).joinToString(" · ") + tail
             }
-            ItchDownload.Step.EXTRACTING -> "Extracting files…"
+            ItchDownload.Step.EXTRACTING -> "Extracting files…" + (percent?.let { " · $it" } ?: "")
             ItchDownload.Step.FINISHING -> "Finishing…"
             ItchDownload.Step.OFFLINE -> "Waiting for the network"
             ItchDownload.Step.PAUSED -> "Paused" + (percent?.let { " · $it" } ?: "")

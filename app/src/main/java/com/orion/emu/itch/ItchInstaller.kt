@@ -183,12 +183,12 @@ object ItchInstaller {
     }
 
     /** Extracts [archive] into [destination]. */
-    fun extract(archive: File, destination: File, cancelled: () -> Boolean) {
+    fun extract(archive: File, destination: File, cancelled: () -> Boolean, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
         destination.mkdirs()
         val lower = archive.name.lowercase()
         when {
-            lower.endsWith(".zip") -> extractZip(archive, destination, cancelled)
-            lower.endsWith(".7z") -> extract7z(archive, destination, cancelled)
+            lower.endsWith(".zip") -> extractZip(archive, destination, cancelled, onProgress)
+            lower.endsWith(".7z") -> extract7z(archive, destination, cancelled, onProgress)
             lower.endsWith(".tar.gz") || lower.endsWith(".tgz") ->
                 extractTar(GzipCompressorInputStream(BufferedInputStream(FileInputStream(archive))), destination, cancelled)
             lower.endsWith(".tar.xz") || lower.endsWith(".txz") ->
@@ -206,8 +206,8 @@ object ItchInstaller {
                 val head = archive.inputStream().use { input -> ByteArray(6).also { input.read(it) } }
                     .joinToString("") { "%02x".format(it) }
                 when {
-                    head.startsWith("504b") -> extractZip(archive, destination, cancelled)
-                    head.startsWith("377abcaf271c") -> extract7z(archive, destination, cancelled)
+                    head.startsWith("504b") -> extractZip(archive, destination, cancelled, onProgress)
+                    head.startsWith("377abcaf271c") -> extract7z(archive, destination, cancelled, onProgress)
                     head.startsWith("1f8b") ->
                         extractTar(GzipCompressorInputStream(BufferedInputStream(FileInputStream(archive))), destination, cancelled)
                     head.startsWith("fd377a585a00") ->
@@ -225,6 +225,33 @@ object ItchInstaller {
         destination.walkTopDown().forEach {
             if (cancelled()) throw ItchCancelled()
             if (Files.isSymbolicLink(it.toPath())) throw StoreQueue.Hopeless("Game archive contains symbolic links")
+        }
+    }
+
+    private val ARCHIVE_SUFFIXES = listOf(
+        ".zip", ".7z", ".rar", ".tar.gz", ".tgz", ".tar.xz", ".txz",
+        ".tar.bz2", ".tbz2", ".tar", ".cab", ".iso",
+    )
+
+    private fun isArchive(name: String): Boolean {
+        val lower = name.lowercase()
+        return ARCHIVE_SUFFIXES.any { lower.endsWith(it) }
+    }
+
+    /** Opens archives packed inside the download, two levels at most, until an `.exe` turns up. */
+    fun unpackNested(root: File, cancelled: () -> Boolean) {
+        repeat(2) {
+            if (findExecutables(root).isNotEmpty()) return
+            val inner = root.walkTopDown()
+                .filter { it.isFile && isArchive(it.name) }
+                .toList()
+            if (inner.isEmpty()) return
+            for (archive in inner) {
+                var target = File(archive.parentFile, archive.nameWithoutExtension)
+                if (target.exists()) target = File(archive.parentFile, archive.name + "_unpacked")
+                extract(archive, target, cancelled)
+                archive.delete()
+            }
         }
     }
 
@@ -286,9 +313,11 @@ object ItchInstaller {
         }
     }
 
-    private fun extractZip(archive: File, destination: File, cancelled: () -> Boolean) {
+    private fun extractZip(archive: File, destination: File, cancelled: () -> Boolean, onProgress: (Long, Long) -> Unit) {
         ZipFile(archive).use { zip ->
             if (zip.size() == 0) throw StoreQueue.Hopeless("Empty game archive")
+            val total = zip.entries().asSequence().sumOf { it.size.coerceAtLeast(0) }
+            var unpacked = 0L
             val seen = mutableSetOf<String>()
             val buffer = ByteArray(256 * 1024)
             for (entry in zip.entries()) {
@@ -316,6 +345,8 @@ object ItchInstaller {
                                 output.write(buffer, 0, n)
                                 crc.update(buffer, 0, n)
                                 bytes += n
+                                unpacked += n
+                                onProgress(unpacked, total)
                             }
                             if (entry.size >= 0 && (bytes != entry.size || (entry.crc >= 0 && crc.value != entry.crc))) {
                                 throw IOException("Incomplete or damaged ZIP entry")
@@ -327,8 +358,10 @@ object ItchInstaller {
         }
     }
 
-    private fun extract7z(archive: File, destination: File, cancelled: () -> Boolean) {
+    private fun extract7z(archive: File, destination: File, cancelled: () -> Boolean, onProgress: (Long, Long) -> Unit) {
         SevenZFile(archive).use { sevenZ ->
+            val total = sevenZ.entries.sumOf { it.size }
+            var unpacked = 0L
             val buffer = ByteArray(256 * 1024)
             while (true) {
                 if (cancelled()) throw ItchCancelled()
@@ -352,6 +385,8 @@ object ItchInstaller {
                             }
                             output.write(buffer, 0, n)
                             remaining -= n
+                            unpacked += n
+                            onProgress(unpacked, total)
                         }
                     }
                 }

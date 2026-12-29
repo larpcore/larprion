@@ -123,7 +123,7 @@ import kotlinx.coroutines.delay
 
 /** A page that has a [parent] goes back to it, the others to the main page. */
 enum class Page(val title: String, val parent: Page? = null) {
-    MAIN(""), CONTROLS("Input controls"), HUD("Orion HUD"), SCREEN("Display"), COLOUR("Colour", SCREEN), FRAMES("Frame rate", SCREEN), POWER("Power", SCREEN), FRAMEGEN("Orion FG", SCREEN), TASKS("Task Manager"), FRIENDS("Friends"), LOGS("Logs")
+    MAIN(""), CONTROLS("Input controls"), HUD("Orion HUD"), SCREEN("Display"), COLOUR("Colour", SCREEN), FRAMES("Frame rate", SCREEN), UPSCALER("Upscaler", SCREEN), POWER("Power", SCREEN), FRAMEGEN("Orion FG", SCREEN), TASKS("Task Manager"), FRIENDS("Friends"), LOGS("Logs")
 }
 
 /** What the menu asks of the layer that holds it. */
@@ -196,6 +196,7 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
                     Page.SCREEN -> ScreenPage(session, actions)
                     Page.COLOUR -> ColourPage(session)
                     Page.FRAMES -> FramesPage(session)
+                    Page.UPSCALER -> UpscalerPage(session)
                     Page.POWER -> PowerPage(session)
                     Page.FRAMEGEN -> FrameGenPage(session)
                     Page.TASKS -> TasksPage(session, actions)
@@ -528,6 +529,7 @@ private fun ScreenPage(session: GameSession, actions: MenuActions) {
     SettingsGroup(null) {
         SettingRow("Colour", Modifier.padReturn(Page.COLOUR.name), icon = Icons.Palette, value = preset?.let { "${it.label} ${session.colorStrength} %" } ?: "Off", onClick = { open(Page.COLOUR) })
         SettingRow("Frame rate", Modifier.padReturn(Page.FRAMES.name), icon = Icons.Timer, value = if (session.fpsLimit > 0) "${session.fpsLimit} FPS" else "No limit", onClick = { open(Page.FRAMES) })
+        SettingRow("Upscaler", Modifier.padReturn(Page.UPSCALER.name), icon = Icons.Pixels, value = if (session.upscaler == 1) "NVIDIA NIS" else "GSR 1", onClick = { open(Page.UPSCALER) })
         SettingRow("Power", Modifier.padReturn(Page.POWER.name), icon = Icons.Sun, value = session.power.state().let { st -> if (st.goalMinutes > 0) "Play for ${duration(st.goalMinutes)}" else PowerPlan.NAMES.getOrNull(st.preset) }, onClick = { open(Page.POWER) })
         SettingRow("Orion FG", Modifier.padReturn(Page.FRAMEGEN.name), icon = Icons.Bolt, value = session.frameGen.let { if (it.enabled) "On" else "Off" }, onClick = { open(Page.FRAMEGEN) })
     }
@@ -563,6 +565,29 @@ private fun ColourPage(session: GameSession) {
 }
 
 private val FRAME_CHOICES = listOf(30, 45, 60, 90, 120)
+
+@Composable
+private fun UpscalerPage(session: GameSession) {
+    var kind by remember { mutableStateOf(session.upscaler) }
+    var sharpness by remember { mutableStateOf(session.nisSharpness) }
+    SettingsGroup(null) {
+        Label("When the game is shown larger than it renders")
+        Segmented(listOf("GSR 1", "NVIDIA NIS"), if (kind == 1) 1 else 0, Modifier.fillMaxWidth()) {
+            kind = if (it == 1) 1 else 0
+            session.upscaler = kind
+        }
+    }
+    if (kind == 1) {
+        LabelledSlider("NIS sharpness", "$sharpness %", sharpness / 100f, 0f..1f) {
+            sharpness = (it * 20).roundToInt() * 5
+            session.nisSharpness = sharpness
+        }
+        Text("Style and sharpness from NVIDIA Image Scaling 1.0.3. Higher values sharpen edges more; 25 % is a light touch.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    } else {
+        Text("Snapdragon Game Super Resolution 1: an edge-aware upscaler with sharpness that grows with the scale. Needs OpenGL ES 3.1; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    }
+    Text("Sharpening near 1× stays with AMD FSR 1 RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+}
 
 @Composable
 private fun FrameGenPage(session: GameSession) {

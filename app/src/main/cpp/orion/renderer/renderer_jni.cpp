@@ -508,6 +508,16 @@ Java_com_orion_emu_widget_XServerView_nativeSetMagnifierZoom(JNIEnv *env, jobjec
     renderer.requestRenderer();
 }
 
+// The upscaler for windows shown larger than they are: 0 Snapdragon GSR 1, 1 NVIDIA NIS; NIS sharpness 0..1. Safe from any thread.
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetUpscaler(JNIEnv *env, jobject thiz, jint upscaler, jfloat sharpness) {
+    (void) env;
+    (void) thiz;
+    renderer.upscaler = upscaler == 1 ? 1 : 0;
+    renderer.nisSharpness = std::min(std::max(sharpness, 0.0f), 1.0f);
+    renderer.requestRenderer();
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeSetColorGrade(JNIEnv *env, jobject thiz, jfloatArray values) {
     if (values == nullptr || env->GetArrayLength(values) < 20) {

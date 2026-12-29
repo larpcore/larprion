@@ -1,5 +1,6 @@
 #include "shader.hpp"
 #include "egl.hpp"
+#include "nis_coeff.hpp"
 
 Shader::Shader(const char *vertexShader, const char *fragmentShader) {
     programId = glCreateProgram();
@@ -91,6 +92,33 @@ GsrShader::GsrShader(bool graded) : Shader(gsr_vert, withGrade(gsr_frag, graded)
     uniformLocations["edgeSharpness"] = glGetUniformLocation(programId, "edgeSharpness");
     if (graded)
         locateGrade();
+}
+
+NisShader::NisShader(bool graded) : Shader(nis_vert, withGrade(nis_frag, graded).c_str()) {
+    attributeLocations["position"] = glGetAttribLocation(programId, "position");
+    uniformLocations["viewSize"] = glGetUniformLocation(programId, "viewSize");
+    uniformLocations["texture"] = glGetUniformLocation(programId, "ps0");
+    uniformLocations["xform"] = glGetUniformLocation(programId, "xform");
+    uniformLocations["swap_colors"] = glGetUniformLocation(programId, "swap_colors");
+    uniformLocations["ViewportInfo"] = glGetUniformLocation(programId, "ViewportInfo");
+    uniformLocations["coeffTex"] = glGetUniformLocation(programId, "coeffTex");
+    uniformLocations["sharpness"] = glGetUniformLocation(programId, "sharpness");
+    if (graded)
+        locateGrade();
+
+    glGenTextures(1, &coeffTexture);
+    glBindTexture(GL_TEXTURE_2D, coeffTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 256, 1, 0, GL_RGBA, GL_FLOAT, &NIS_COEFFICIENTS[0][0]);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+NisShader::~NisShader() {
+    if (coeffTexture != 0)
+        glDeleteTextures(1, &coeffTexture);
 }
 
 RcasShader::RcasShader(bool graded) : Shader(rcas_vert, withGrade(rcas_frag, graded).c_str()) {

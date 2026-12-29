@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""malioc audit of the renderer's OpenGL ES fragment shaders (the screen draw, the Snapdragon GSR upscaler, the RCAS sharpener), with and
+"""malioc audit of the renderer's OpenGL ES fragment shaders (the screen draw, the Snapdragon GSR and NVIDIA NIS upscalers, the RCAS sharpener), with and
 without the colour grade, on several Mali cores.   python -I audit_gl.py [--cores a,b,c]
 The sources are read from shader.hpp the way shader.cpp builds them (withGrade puts '#define GRADED 1' and the grade after #version)."""
 import os, re, subprocess, sys, tempfile
@@ -17,7 +17,7 @@ def graded(text):
     t = text.lstrip()
     at = text.index("\n", text.index("#version")) + 1 if t.startswith("#version") else 0
     return text[:at] + "#define GRADED 1\n" + grade + text[at:]
-shaders = [("draw", "drawable_frag"), ("gsr", "gsr_frag"), ("rcas", "rcas_frag")]
+shaders = [("draw", "drawable_frag"), ("gsr", "gsr_frag"), ("nis", "nis_frag"), ("rcas", "rcas_frag")]
 cl = cores.split(",")
 print("%-16s" % "shader" + "".join("%26s" % c for c in cl))
 with tempfile.TemporaryDirectory() as tmp:

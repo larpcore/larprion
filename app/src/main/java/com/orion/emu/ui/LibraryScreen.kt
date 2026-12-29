@@ -310,7 +310,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
             val newer = game.steamApp in model.updates
             // a game that is not installed: what it is called in its store, how big it is, how far its download is
             val status = if (game.pending == null) null else {
-                val progress = storeProgress(game, epicDownloads, gogDownloads, steam = steamDownloads)
+                val progress = storeProgress(game, epicDownloads, gogDownloads, steam = steamDownloads, itch = itchDownloads)
                 TileStatus(
                     chip = progress?.line ?: "Not installed", strong = progress?.running == true,
                     line = listOfNotNull(storeName(game), model.storeSizes[game.id]?.let { SteamDownloads.size(it) }).joinToString(" · "),

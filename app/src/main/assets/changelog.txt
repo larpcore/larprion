@@ -14,7 +14,8 @@
 - Display: Enlarge to the game now handles every case: a windowed game (say a 1024x768 window on a bigger desktop) and a game that picks a lower resolution are shown as large as they fit, not small in a corner; the game's window is found among Wine's windows, a dialog or menu that sticks out of it stays in view, and a splash or tooltip that comes and goes does not move the picture
 - Display: the whole screen stays shown when the game already fills nearly all of it or enlarging would gain next to nothing; the choice is remembered for each game and can be switched off in the in-game menu
 - Display: touch, the mouse pointer and the magnifier follow the enlarged part of the screen, so a tap lands where you point
-- Upscaling: the picture is upscaled by itself from how large the game is shown, with nothing to set: Snapdragon GSR 1 when it is shown larger than it renders (the edge sharpness grows with the scale), a light FSR 1 sharpen when it is about the same size, and the plain filter when it is smaller
+- Upscaling: the picture is upscaled by itself from how large the game is shown: Snapdragon GSR 1 or NVIDIA NIS (choose in Display › Upscaler) when it is shown larger than it renders, a light FSR 1 sharpen when it is about the same size, and the plain filter when it is smaller
+- Upscaling: NVIDIA NIS 1.0.3 joins Snapdragon GSR 1 in the in-game menu, with its own sharpness slider (needs OpenGL ES 3.0)
 - Upscaling: a mode is now kept until the scale is clearly past its line, so a window being resized or a phone being turned no longer flips the filter back and forth
 - Settings: the real environment variable names are shown in small type under the settings that set one
 - Fixes: a crash in the glass buttons of the in-game menu on some phones, and a crash when a game's DirectX wrapper settings had no ddraw or VKD3D entry

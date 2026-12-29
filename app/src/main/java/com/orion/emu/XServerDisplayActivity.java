@@ -1668,6 +1668,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private int colorStrength = ColorPresets.DEFAULT_STRENGTH;
     private int fpsLimit = 0;
     private int fpsLimitChoice = 60;
+    private int upscaler = 0;
+    private int nisSharpness = 25;
     private com.orion.emu.ingame.FrameGenSettings frameGen = new com.orion.emu.ingame.FrameGenSettings(false, 0, 4, 60, false);
 
     /** Takes the colour and frame rate the game was left with, and shows them. */
@@ -1694,8 +1696,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             try {
                 powerPreset = Integer.parseInt(shortcut.getExtra("orionPower"));
             } catch (NumberFormatException ignored) {}
+            try {
+                String[] up = shortcut.getExtra("orionUpscaler").split(":");
+                if (up.length == 2) {
+                    upscaler = Integer.parseInt(up[0]) == 1 ? 1 : 0;
+                    nisSharpness = Math.max(0, Math.min(100, Integer.parseInt(up[1])));
+                }
+            } catch (RuntimeException ignored) {}
         }
         showColor();
+        showUpscaler();
         xServer.setFpsLimit(fpsLimit);
         if (BuildConfig.DEBUG && getIntent().hasExtra("orion_fg")) {   // for testing from adb: "enabled:mode:multiplier:target:quality[:cost[:force]]"
             String[] fg = getIntent().getStringExtra("orion_fg").split(":");
@@ -1721,11 +1731,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         xServerView.nativeSetColorGrade(ColorPresets.INSTANCE.values(colorPreset, colorStrength));
     }
 
+    private void showUpscaler() {
+        xServerView.nativeSetUpscaler(upscaler, nisSharpness / 100f);
+    }
+
     private void keepLook() {
         if (shortcut == null) return;
         shortcut.putExtra("orionColor", colorPreset + ":" + colorStrength);
         shortcut.putExtra("orionFps", fpsLimit + ":" + fpsLimitChoice);
         shortcut.putExtra("orionPower", String.valueOf(powerPreset));
+        shortcut.putExtra("orionUpscaler", upscaler + ":" + nisSharpness);
         shortcut.putExtra("orionFg", (frameGen.getEnabled() ? "1" : "0") + ":" + frameGen.getMode() + ":" + frameGen.getMultiplier() + ":" + frameGen.getTarget() + ":" + (frameGen.getQuality() ? "1" : "0") + ":" + frameGen.getCost() + ":" + (frameGen.getForce() ? "1" : "0"));
         shortcut.saveData();
     }
@@ -1751,6 +1766,30 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     public void setColorStrength(int strength) {
         colorStrength = strength;
         showColor();
+        keepLook();
+    }
+
+    @Override
+    public int getUpscaler() {
+        return upscaler;
+    }
+
+    @Override
+    public void setUpscaler(int kind) {
+        upscaler = kind == 1 ? 1 : 0;
+        showUpscaler();
+        keepLook();
+    }
+
+    @Override
+    public int getNisSharpness() {
+        return nisSharpness;
+    }
+
+    @Override
+    public void setNisSharpness(int sharpness) {
+        nisSharpness = Math.max(0, Math.min(100, sharpness));
+        showUpscaler();
         keepLook();
     }
 

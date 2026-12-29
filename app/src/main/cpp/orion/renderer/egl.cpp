@@ -307,7 +307,7 @@ EGLBoolean EGLRenderer::drawFrame() {
     if (frameFilter >= 0) {     // a frame without a window says nothing about the filter
         int drawn = frameFilter | (static_cast<int>(filterScale * 100.0f + 0.5f) << 8);
         if ((drawnFilter.exchange(drawn) & 0xff) != frameFilter) {
-            static const char *names[] = { "plain", "upscale (GSR 1)", "sharpen (RCAS)" };
+            static const char *names[] = { "plain", "upscale (GSR 1)", "sharpen (RCAS)", "upscale (NIS)" };
             __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "windows now drawn: %s at %.2fx", names[frameFilter], filterScale);
         }
     }
@@ -788,8 +788,9 @@ void EGLRenderer::chooseFilter() {
     filterChoice = AutoFilter::choose(testFps.load() > 0 && testPattern.load() >= 10 ? 1.0f : scale, before);
     
     if (filterChoice.kind != before) {
-        static const char *names[] = { "plain", "upscale (GSR 1)", "sharpen (RCAS)" };
-        __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "%s: shown %.2fx", names[static_cast<int>(filterChoice.kind)], scale);
+        const char *name = filterChoice.kind == AutoFilter::Kind::Upscale ? (upscaler.load() == 1 ? "upscale (NIS)" : "upscale (GSR 1)")
+            : filterChoice.kind == AutoFilter::Kind::Sharpen ? "sharpen (RCAS)" : "plain";
+        __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "%s: shown %.2fx", name, scale);
     }
 }
     
@@ -1218,15 +1219,17 @@ void EGLRenderer::init() {
     drawableShader = new DrawableShader();
     gradedDrawableShader = nullptr;     // the programs of an earlier context are gone with it
     gradedGsrShader = nullptr;
+    gradedNisShader = nullptr;
     gradedRcasShader = nullptr;
     
-    // the filters of the automatic choice: sharpening from OpenGL ES 3.0, the upscaler from 3.1, each only when its shader links
+    // the filters of the automatic choice: sharpening and NVIDIA NIS from OpenGL ES 3.0, GSR 1 from 3.1, each only when its shader links
     const char *version = (const char *) glGetString(GL_VERSION);
     int glMajor = 0, glMinor = 0;
     if (!version || sscanf(version, "OpenGL ES %d.%d", &glMajor, &glMinor) != 2)
         glMajor = glMinor = 0;
     
     gsrShader = nullptr;
+    nisShader = nullptr;
     rcasShader = nullptr;
     
     if (glMajor > 3 || (glMajor == 3 && glMinor >= 1)) {
@@ -1243,10 +1246,15 @@ void EGLRenderer::init() {
             delete rcasShader;
             rcasShader = nullptr;
         }
+        nisShader = new NisShader();
+        if (!nisShader->isValid()) {
+            delete nisShader;
+            nisShader = nullptr;
+        }
     }
     
     contextMajor = glMajor;
-    __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "OpenGL ES %d.%d: upscale %s, sharpen %s", glMajor, glMinor, gsrShader ? "ready" : "not available", rcasShader ? "ready" : "not available");
+    __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "OpenGL ES %d.%d: upscale %s, NIS %s, sharpen %s", glMajor, glMinor, gsrShader ? "ready" : "not available", nisShader ? "ready" : "not available", rcasShader ? "ready" : "not available");
 }
 
 void EGLRenderer::createEGLSurface(ANativeWindow *window) {
@@ -1281,17 +1289,22 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
         frameFilter = 0;
     Shader *filter = nullptr;
     if (isFromWindow && !drawingScene && textureFilter != TextureFilter::Nearest && width > 0 && height > 0) {
-        if (filterChoice.kind == AutoFilter::Kind::Upscale)
-            filter = gradeNow && gradedGsrShader && gradedGsrShader->isValid() ? static_cast<Shader *>(gradedGsrShader) : gsrShader;
+        if (filterChoice.kind == AutoFilter::Kind::Upscale) {
+            if (upscaler.load() == 1 && nisShader != nullptr)
+                filter = gradeNow && gradedNisShader && gradedNisShader->isValid() ? static_cast<Shader *>(gradedNisShader) : nisShader;
+            else
+                filter = gradeNow && gradedGsrShader && gradedGsrShader->isValid() ? static_cast<Shader *>(gradedGsrShader) : gsrShader;
+        }
         else if (filterChoice.kind == AutoFilter::Kind::Sharpen)
             filter = gradeNow && gradedRcasShader && gradedRcasShader->isValid() ? static_cast<Shader *>(gradedRcasShader) : rcasShader;
     }
     
     if (filter != nullptr) {
-        frameFilter = static_cast<int>(filterChoice.kind);
+        bool isNis = filter == nisShader || filter == gradedNisShader;
+        frameFilter = isNis ? 3 : static_cast<int>(filterChoice.kind);
         drawShader->disable();
         filter->use();
-        if (filter == gradedGsrShader || filter == gradedRcasShader)
+        if (filter == gradedGsrShader || filter == gradedNisShader || filter == gradedRcasShader)
             setGradeUniforms(filter, height);
         glUniform2f(filter->getUniformLoc("viewSize"), shownWidth(), shownHeight());
         glActiveTexture(GL_TEXTURE0);
@@ -1305,11 +1318,25 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
             glUniform1f(filter->getUniformLoc("edgeSharpness"), filterChoice.edgeSharpness);
         }
+        else if (isNis) {
+            glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
+            glUniform1f(filter->getUniformLoc("sharpness"), nisSharpness.load());
+            NisShader *ns = filter == gradedNisShader ? gradedNisShader : nisShader;
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, ns->coefficientTexture());
+            glUniform1i(filter->getUniformLoc("coeffTex"), 1);
+            glActiveTexture(GL_TEXTURE0);
+        }
         else {
             glUniform2f(filter->getUniformLoc("texelSize"), 1.0f / width, 1.0f / height);
         }
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glBindTexture(GL_TEXTURE_2D, 0);
+        if (isNis) {
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glActiveTexture(GL_TEXTURE0);
+        }
         filter->disable();
         drawShader->use();
         if (gradeNow)
@@ -1494,10 +1521,13 @@ void EGLRenderer::makeGradedShaders() {
         __android_log_print(ANDROID_LOG_WARN, "ColorGrade", "the colour program did not link");
     if (gsrShader != nullptr)
         gradedGsrShader = new GsrShader(true);
+    if (nisShader != nullptr)
+        gradedNisShader = new NisShader(true);
     if (rcasShader != nullptr)
         gradedRcasShader = new RcasShader(true);
-    __android_log_print(ANDROID_LOG_INFO, "ColorGrade", "colour programs: plain %s, upscale %s, sharpen %s",
-        gradedDrawableShader->isValid() ? "ok" : "failed", gradedGsrShader ? (gradedGsrShader->isValid() ? "ok" : "failed") : "-", gradedRcasShader ? (gradedRcasShader->isValid() ? "ok" : "failed") : "-");
+    __android_log_print(ANDROID_LOG_INFO, "ColorGrade", "colour programs: plain %s, upscale %s, NIS %s, sharpen %s",
+        gradedDrawableShader->isValid() ? "ok" : "failed", gradedGsrShader ? (gradedGsrShader->isValid() ? "ok" : "failed") : "-",
+        gradedNisShader ? (gradedNisShader->isValid() ? "ok" : "failed") : "-", gradedRcasShader ? (gradedRcasShader->isValid() ? "ok" : "failed") : "-");
 }
 
 void EGLRenderer::setColorGrade(const float *values) {

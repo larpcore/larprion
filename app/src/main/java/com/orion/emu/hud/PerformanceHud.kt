@@ -575,6 +575,7 @@ class PerformanceHud(context: Context) : View(context) {
             return when (state and 0xff) {
                 1 -> "GSR $times"
                 2 -> "Sharpen $times"
+                3 -> "NIS $times"
                 else -> if (state shr 8 == 0) "–" else "off $times"
             }
         }

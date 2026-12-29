@@ -94,6 +94,11 @@ interface GameSession {
     var colorPreset: String
     var colorStrength: Int
 
+    /** Upscaler for games shown larger than they render: 0 Snapdragon GSR 1, 1 NVIDIA NIS. Live, and remembered with the game. */
+    var upscaler: Int
+    /** NVIDIA NIS sharpness, in percent. Live, and remembered with the game. */
+    var nisSharpness: Int
+
     /** The most frames a second the game may show, 0 for no limit. Live, and remembered with the game. */
     var fpsLimit: Int
     /** The limit the switch goes back to: the last one chosen. */

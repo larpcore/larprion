@@ -99,5 +99,5 @@ Orion Emu is free software under the **GNU General Public License, version 3**. 
 - **Vulkan wrappers:** Pipetto-crypto's Mesa wrapper and [leegao's bionic-vulkan-wrapper](https://github.com/leegao/bionic-vulkan-wrapper); the wrappers of GameNative and FristOneRR are downloaded from their own releases when a game uses one
 - **Wine and Proton:** [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton), with component lists published by The412Banner, nicholasx417 (WinNative) and StevenMXZ
 - **Stores:** [JavaSteam](https://github.com/Longi94/JavaSteam) for Steam, BCD's work and its Porthole authors for cloud saves, GameNative and heroic-gogdl notes for GOG and Epic
-- **Upscaling and frame generation:** Snapdragon GSR, AMD FSR, [ZeroFG](https://github.com/hy300leosquizz-ctrl/ZeroFG)
+- **Upscaling and frame generation:** Snapdragon GSR, NVIDIA Image Scaling, AMD FSR, [ZeroFG](https://github.com/hy300leosquizz-ctrl/ZeroFG)
 - **Sound, codes and type:** PulseAudio, Oboe, SONiVOX EAS wavetable, ZXing, SpongyCastle, the Inter typeface, nGlide
