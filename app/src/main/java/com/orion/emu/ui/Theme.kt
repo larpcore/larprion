@@ -65,23 +65,24 @@ import com.orion.emu.i18n.Text
 import org.json.JSONObject
 import java.io.File
 
-/** Every look of the app a user can change, in one place. Defaults are the stock Orion look, so nothing changes until touched. */
+/** Every look of the app a user can change, in one place. Defaults are Midnight Ocean, so a fresh install (and any field
+ *  a saved theme blob does not carry) starts there; the old stock Orion look remains as a preset. */
 data class ThemeConfig(
-    val preset: String = "Orion",
-    val accent: Long = 0xFFFFAD66,
-    val background: Long = 0xFF000000,
-    val card: Long = 0xFF0A0A0C,
+    val preset: String = "Midnight Ocean",
+    val accent: Long = 0xFF2DD4BF,
+    val background: Long = 0xFF04121A,
+    val card: Long = 0xFF0A1E28,
     // floating tab bar
     val liquidGlass: Boolean = true,
     val swipeableTabBar: Boolean = true,
     val tabBarGlow: Boolean = true,
-    val glassBlurDp: Float = 30f,
-    val glassTintAlpha: Float = 0.54f,
+    val glassBlurDp: Float = 34f,
+    val glassTintAlpha: Float = 0.50f,
     val glassHighlight: Float = 0.35f,
-    val tabCornerDp: Float = 30f,
+    val tabCornerDp: Float = 24f,
     val tabSizeScale: Float = 1f,
     val tabMarginDp: Float = 14f,
-    val tabIndicatorAlpha: Float = 0.19f,
+    val tabIndicatorAlpha: Float = 0.28f,
     val customPillColor: Boolean = false,
     val pillColor: Long = 0xFFFFAD66,
     /** The pill's own look, independent of the theme and of the tab bar's liquid glass: Solid / Glass / Gradient / Outline. */
@@ -93,7 +94,7 @@ data class ThemeConfig(
     // background
     val customBackground: Boolean = false,
     val backgroundImagePath: String = "",
-    val gradientBackground: Boolean = false,
+    val gradientBackground: Boolean = true,
     val backgroundDim: Float = 0.45f,
     val backgroundBlurDp: Float = 0f,
     val backgroundZoom: Float = 1f,
@@ -120,7 +121,16 @@ data class ThemeConfig(
 data class ThemePreset(val name: String, val config: ThemeConfig)
 
 val ThemePresets: List<ThemePreset> = listOf(
-    ThemePreset("Orion", ThemeConfig()),
+    // the default look, first so "reset to default" (ThemePresets.first()) lands here
+    ThemePreset("Midnight Ocean", ThemeConfig()),
+    ThemePreset(
+        "Orion",
+        ThemeConfig(
+            preset = "Orion", accent = 0xFFFFAD66, background = 0xFF000000, card = 0xFF0A0A0C,
+            glassBlurDp = 30f, glassTintAlpha = 0.54f, tabCornerDp = 30f, tabIndicatorAlpha = 0.19f,
+            gradientBackground = false,
+        ),
+    ),
     ThemePreset(
         "Liquid Glass",
         ThemeConfig(
@@ -128,14 +138,6 @@ val ThemePresets: List<ThemePreset> = listOf(
             glassBlurDp = 42f, glassTintAlpha = 0.30f, glassHighlight = 0.85f,
             tabCornerDp = 34f, tabSizeScale = 1.08f, tabIndicatorAlpha = 0.35f,
             gradientBackground = true, motionBlur = true, motionBlurAmount = 10f,
-        ),
-    ),
-    ThemePreset(
-        "Midnight Ocean",
-        ThemeConfig(
-            preset = "Midnight Ocean", accent = 0xFF2DD4BF, background = 0xFF04121A, card = 0xFF0A1E28,
-            glassBlurDp = 34f, glassTintAlpha = 0.50f, tabCornerDp = 24f, tabIndicatorAlpha = 0.28f,
-            gradientBackground = true,
         ),
     ),
     ThemePreset(
@@ -1007,7 +1009,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
             }
             item {
                 SettingsGroup("Reset theme", wide) {
-                    SettingRow("Reset to Orion default", detail = "The stock look, black sky and amber accent", icon = Icons.Undo, onClick = { confirmReset = true })
+                    SettingRow("Reset to default", detail = "Midnight Ocean: deep-sea background, teal accent, gradient sky", icon = Icons.Undo, onClick = { confirmReset = true })
                 }
             }
         }
@@ -1024,7 +1026,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                 }
             }
         },
-    ) { SettingRow("Your picture stays chosen, but switched off", detail = "Presets, colours, glass and motion blur go back to Orion's", trailing = {}) }
+    ) { SettingRow("Your picture stays chosen, but switched off", detail = "Presets, colours, glass and motion blur go back to the default (Midnight Ocean)", trailing = {}) }
 
     if (saving) TextDialog(
         "Save theme", if (config.preset != "Custom") config.preset else "", "Theme name", "Save", { saving = false },
