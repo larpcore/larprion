@@ -111,8 +111,8 @@ public class XServer {
     public void setRelativeMouseMovement(boolean relativeMouseMovement) {
         cursorLocker.setEnabled(!relativeMouseMovement);
         this.relativeMouseMovement = relativeMouseMovement;
-        // Pointer-locked games draw their own cursor from the raw deltas; the X pointer would be a second, stale one
-        if (xServerView != null) xServerView.setCursorVisible(!relativeMouseMovement && !disableMouse && !simulateTouchScreen);
+        // Relative mode still follows the guest's cursor shape; only the X server's edge-locking is disabled.
+        if (xServerView != null) xServerView.setCursorVisible(!disableMouse && !simulateTouchScreen);
     }
 
     public boolean isSimulateTouchScreen() { return simulateTouchScreen; }
@@ -131,8 +131,7 @@ public class XServer {
     
     public void setMouseDisabled(boolean mouseDisabled) {
         this.disableMouse = mouseDisabled;
-        // relative mouse keeps the X pointer hidden no matter what else changes (e.g. saving the controls dialog)
-        xServerView.setCursorVisible(!mouseDisabled && !relativeMouseMovement && !simulateTouchScreen);
+        xServerView.setCursorVisible(!mouseDisabled && !simulateTouchScreen);
     }
     
     public boolean isMouseDisabled() {
