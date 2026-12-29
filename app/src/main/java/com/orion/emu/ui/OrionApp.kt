@@ -3,7 +3,9 @@
 package com.orion.emu.ui
 
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.geometry.Offset
@@ -396,10 +398,12 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
         }
     }
 
+    val barFocus = remember { FocusRequester() }
+
     @Composable
     fun bar() {
         val glow = if (theme.tabBarGlow) Modifier.shadow(22.dp, shape, spotColor = theme.accentColor.copy(alpha = 0.55f), ambientColor = theme.accentColor.copy(alpha = 0.35f)) else Modifier
-        val body = glow.onFocusChanged { Pad.dockFocus = it.hasFocus }.focusGroup()
+        val body = glow.focusRequester(barFocus).focusGroup()
         val glassy = if (theme.liquidGlass) body.frosted(
             haze, shape, blurDp = theme.glassBlurDp, tintAlpha = theme.glassTintAlpha,
             tintColor = theme.cardColor.copy(alpha = 1f), backgroundColor = theme.backgroundColor, highlight = theme.glassHighlight,
@@ -436,14 +440,18 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
     fun add() {
         val accent = theme.accentColor
         Box(
-            Modifier.pressable(scale = 0.88f, onClick = onAdd).size(step + 4.dp)
+            // the way from the button back to the tabs: left, or up when the dock stands at the side
+            Modifier.focusProperties { if (landscape) up = barFocus else left = barFocus }
+                .pressable(scale = 0.88f, onClick = onAdd).size(step + 4.dp)
                 .shadow(18.dp, CircleShape, spotColor = if (theme.tabBarGlow) accent.copy(alpha = 0.6f) else AmberDeep, ambientColor = if (theme.tabBarGlow) accent.copy(alpha = 0.4f) else AmberDeep)
                 .clip(CircleShape).background(Brush.verticalGradient(listOf(accent.lightened(0.16f), accent.darkened(0.04f)))),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Plus, "Add a game", Modifier.size(25.dp), tint = onColor(accent)) }
     }
 
-    val insets = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues())
+    // the button is part of the dock too, so the way back into the page works from it as from the tabs
+    val insets = Modifier.onFocusChanged { Pad.dockFocus = it.hasFocus }.focusGroup()
+        .padding(WindowInsets.safeDrawing.asPaddingValues())
     if (landscape) {
         Column(insets.padding(start = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             bar()
