@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -35,18 +37,29 @@ constexpr size_t RING_FRAMES = 1u << 16;
 constexpr size_t RING_MASK = RING_FRAMES - 1;
 constexpr int OUT_RATE = 48000;
 
+int64_t nowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// One per output stream, so that each ring has a single producer
 struct Ring {
+    std::atomic<int64_t> lastPushNs{0};
     int16_t data[RING_FRAMES * 2];
     std::atomic<size_t> head{0};
     std::atomic<size_t> tail{0};
 
+    // Consumer side only: drops what is queued, without touching the producer's tail
     void clear() {
-        head.store(0, std::memory_order_relaxed);
-        tail.store(0, std::memory_order_relaxed);
+        head.store(tail.load(std::memory_order_acquire), std::memory_order_release);
+    }
+
+    size_t available() const {
+        return tail.load(std::memory_order_acquire) - head.load(std::memory_order_relaxed);
     }
 
     // Called from AAudio real-time callback (single producer)
     void pushFrames(const int16_t *stereo, size_t count) {
+        lastPushNs.store(nowNs(), std::memory_order_relaxed);
         size_t t = tail.load(std::memory_order_relaxed);
         size_t h = head.load(std::memory_order_acquire);
         size_t freeSpace = RING_FRAMES - 1 - (t - h);
@@ -79,6 +92,35 @@ struct Ring {
     }
 };
 
+constexpr size_t MIX_FRAMES = 2048;
+constexpr int64_t LIVE_NS = 60000000;   // a stream silent for longer than this is not waited for
+
+// Adds the streams together. Takes only what every playing stream has delivered, so that they stay side by side.
+size_t mixRings(const std::vector<std::shared_ptr<Ring>> &rings, int16_t *out, int64_t now) {
+    size_t liveMin = MIX_FRAMES, most = 0;
+    bool live = false;
+    for (auto &r : rings) {
+        size_t a = r->available();
+        most = std::max(most, a);
+        if (now - r->lastPushNs.load(std::memory_order_relaxed) < LIVE_NS) {
+            live = true;
+            liveMin = std::min(liveMin, a);
+        }
+    }
+    size_t take = live ? liveMin : std::min(most, MIX_FRAMES);
+    if (take == 0) return 0;
+    int32_t sum[MIX_FRAMES * 2] = {};
+    int16_t part[MIX_FRAMES * 2];
+    for (auto &r : rings) {
+        size_t n = r->popFrames(part, take);
+        for (size_t i = 0; i < n * 2; i++) sum[i] += part[i];
+    }
+    for (size_t i = 0; i < take * 2; i++) {
+        out[i] = static_cast<int16_t>(std::min(32767, std::max(-32768, sum[i])));
+    }
+    return take;
+}
+
 struct BuilderConfig {
     aaudio_direction_t direction = AAUDIO_DIRECTION_OUTPUT;
     AAudioStream_dataCallback origCb = nullptr;
@@ -93,6 +135,7 @@ struct StreamHook {
     aaudio_format_t format = AAUDIO_FORMAT_PCM_I16;
     std::vector<int16_t> scratch;
     double resamplePos = 0.0;
+    std::shared_ptr<Ring> ring = std::make_shared<Ring>();
 };
 
 struct RealAAudio {
@@ -113,7 +156,7 @@ std::once_flag gInitOnce;
 std::unordered_map<AAudioStreamBuilder *, BuilderConfig> gBuilders;
 std::unordered_map<AAudioStream *, StreamHook *> gStreams;
 
-Ring gRing;
+std::vector<std::shared_ptr<Ring>> gRings;     // one per open output stream; guarded by gStateLock
 std::atomic<bool> gConnected{false};
 std::atomic<bool> gHasActiveStream{false};
 std::atomic<bool> gSenderStarted{false};
@@ -182,7 +225,10 @@ void *senderLoop(void *) {
                     if (gSocketPath.size() < sizeof(addr.sun_path)) {
                         memcpy(addr.sun_path, gSocketPath.c_str(), gSocketPath.size() + 1);
                         if (connect(s, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0) {
-                            gRing.clear();
+                            {
+                                std::lock_guard<std::mutex> g(gStateLock);
+                                for (auto &r : gRings) r->clear();
+                            }
                             sock = s;
                             gConnected.store(true, std::memory_order_release);
                         } else {
@@ -199,7 +245,12 @@ void *senderLoop(void *) {
             }
         }
 
-        size_t frames = gRing.popFrames(buf, 2048);
+        std::vector<std::shared_ptr<Ring>> rings;
+        {
+            std::lock_guard<std::mutex> g(gStateLock);
+            rings = gRings;
+        }
+        size_t frames = mixRings(rings, buf, nowNs());
         if (frames == 0) {
             // Probe socket health occasionally? No, send() fails on peer close; sleep 5ms
             usleep(5000);
@@ -245,7 +296,7 @@ void pushConverted(StreamHook *hook, const void *audioData, int32_t numFrames) {
     const int rate = hook->sampleRate > 0 ? hook->sampleRate : OUT_RATE;
 
     if (rate == OUT_RATE && ch == 2 && hook->format == AAUDIO_FORMAT_PCM_I16) {
-        gRing.pushFrames(static_cast<const int16_t *>(audioData), static_cast<size_t>(numFrames));
+        hook->ring->pushFrames(static_cast<const int16_t *>(audioData), static_cast<size_t>(numFrames));
         return;
     }
 
@@ -289,7 +340,7 @@ void pushConverted(StreamHook *hook, const void *audioData, int32_t numFrames) {
     }
 
     if (rate == OUT_RATE) {
-        gRing.pushFrames(srcStereo, srcFrames);
+        hook->ring->pushFrames(srcStereo, srcFrames);
         return;
     }
 
@@ -306,12 +357,12 @@ void pushConverted(StreamHook *hook, const void *audioData, int32_t numFrames) {
         outChunk[outCount * 2 + 1] = static_cast<int16_t>(srcStereo[i0 * 2 + 1] * (1.0 - frac) + srcStereo[i1 * 2 + 1] * frac);
         outCount++;
         if (outCount == 256) {
-            gRing.pushFrames(outChunk, outCount);
+            hook->ring->pushFrames(outChunk, outCount);
             outCount = 0;
         }
         pos += step;
     }
-    if (outCount > 0) gRing.pushFrames(outChunk, outCount);
+    if (outCount > 0) hook->ring->pushFrames(outChunk, outCount);
     hook->resamplePos = pos - static_cast<double>(srcFrames);
     if (hook->resamplePos < 0.0) hook->resamplePos = 0.0;
 }
@@ -397,6 +448,7 @@ EXPORT aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *build
     {
         std::lock_guard<std::mutex> g(gStateLock);
         gStreams[*stream] = hook;
+        gRings.push_back(hook->ring);
         gHasActiveStream.store(true, std::memory_order_release);
     }
     ensureSenderThread();
@@ -430,6 +482,7 @@ EXPORT aaudio_result_t AAudioStream_close(AAudioStream *stream) {
         if (it != gStreams.end()) {
             hook = it->second;
             gStreams.erase(it);
+            gRings.erase(std::remove(gRings.begin(), gRings.end(), hook->ring), gRings.end());
         }
         gHasActiveStream.store(!gStreams.empty(), std::memory_order_release);
     }
