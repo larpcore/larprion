@@ -171,7 +171,8 @@ struct Tap {
     void push(const uint8_t *data, size_t n) {
         std::lock_guard<std::mutex> g(m);
         if (closing) return;
-        size_t over = size + n - ring.size();
+        // size_t is unsigned: subtract only when the ring overflows, or the result wraps around and corrupts head/size
+        size_t over = size + n > ring.size() ? size + n - ring.size() : 0;
         if (over > 0) {
             over = (over + 3) & ~3u;
             head = (head + over) % ring.size();
@@ -194,12 +195,14 @@ void stream_read_cb(void *stream, size_t /*nbytes*/, void *userdata) {
     Tap *tap = (Tap *) userdata;
     void *data = nullptr;
     size_t n = 0;
-    while (gApi.stream_peek(stream, &data, &n) == 0 && data != nullptr && n > 0) {
-        if (!tap->loggedFirst) {
-            tap->loggedFirst = true;
-            __android_log_print(ANDROID_LOG_INFO, TAG, "first monitor chunk: %zu bytes", n);
+    while (gApi.stream_peek(stream, &data, &n) == 0 && n > 0) {
+        if (data != nullptr) {          // null data with a length is a hole: nothing to copy, but it must still be dropped
+            if (!tap->loggedFirst) {
+                tap->loggedFirst = true;
+                __android_log_print(ANDROID_LOG_INFO, TAG, "first monitor chunk: %zu bytes", n);
+            }
+            tap->push((const uint8_t *) data, n);
         }
-        tap->push((const uint8_t *) data, n);
         if (gApi.stream_drop(stream) != 0) break;
     }
 }
