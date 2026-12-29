@@ -16,10 +16,6 @@ import com.orion.emu.core.Packs
 import com.orion.emu.core.StringUtils
 import com.orion.emu.core.WineInfo
 import com.orion.emu.core.WineThemeManager
-import com.orion.emu.epic.EpicAccount
-import com.orion.emu.epic.EpicAuth
-import com.orion.emu.gog.GogAccount
-import com.orion.emu.gog.GogAuth
 import com.orion.emu.itch.ItchAccount
 import com.orion.emu.itch.ItchDownloads
 import com.orion.emu.midi.MidiManager
@@ -81,6 +77,9 @@ object SetupBundle {
 
     // Stable item IDs for expandable per-item selection across backup & restore
     const val ITEM_SETTINGS_PREFS = "settings:prefs"
+    const val ITEM_SETTINGS_THEME = "settings:theme"
+    /** What the themes engine keeps in the default preferences; backed up as its own item. */
+    private val THEME_KEYS = setOf("theme_config", "theme_last_preset", "theme_custom_presets")
     const val ITEM_SETTINGS_LIBRARY = "settings:library"
     const val ITEM_SETTINGS_CONTROLS = "settings:controls"
     const val ITEM_SETTINGS_EXTRAS = "settings:extras"
@@ -93,8 +92,6 @@ object SetupBundle {
     const val ITEM_SYSTEM_PACKS = "system:packs"
 
     const val ITEM_ACCOUNTS_STEAM = "accounts:steam"
-    const val ITEM_ACCOUNTS_GOG = "accounts:gog"
-    const val ITEM_ACCOUNTS_EPIC = "accounts:epic"
     const val ITEM_ACCOUNTS_ITCH = "accounts:itch"
 
     const val ITEM_SAVES_BACKUPS = "saves:backups"
@@ -145,7 +142,7 @@ object SetupBundle {
         ACCOUNTS(
             "accounts",
             "Store logins & libraries",
-            "Steam, GOG, Epic and itch.io sign-ins, store game lists and achievements",
+            "Steam and itch.io sign-ins, store game lists and achievements",
         ),
         SAVES(
             "saves",
@@ -475,6 +472,8 @@ object SetupBundle {
 
         if (metaItems.isNotEmpty()) {
             for (item in metaItems) {
+                // GOG and Epic are no longer restored; older backups may still list them
+                if (item.id == "accounts:gog" || item.id == "accounts:epic") continue
                 items += item
                 available += item.category
             }
@@ -519,25 +518,15 @@ object SetupBundle {
                     val user = accountsJson?.optJSONObject("steam")?.optString("name").orEmpty()
                     items += BackupItem(ITEM_ACCOUNTS_STEAM, Category.ACCOUNTS, "Steam", if (user.isNotEmpty()) "Account: $user" else "Library & prefs")
                 }
-                if (accountsJson?.has("gog") == true || storePrefs?.has("gog") == true) {
-                    available += Category.ACCOUNTS
-                    items += BackupItem(ITEM_ACCOUNTS_GOG, Category.ACCOUNTS, "GOG", "Signed-in account & library")
-                }
-                if (accountsJson?.has("epic") == true || storePrefs?.has("epic") == true) {
-                    available += Category.ACCOUNTS
-                    items += BackupItem(ITEM_ACCOUNTS_EPIC, Category.ACCOUNTS, "Epic Games", "Signed-in account & library")
-                }
                 if (items.none { it.category == Category.ACCOUNTS } && hasEntry(STORES_ARCHIVE)) {
                     available += Category.ACCOUNTS
                     items += BackupItem(ITEM_ACCOUNTS_STEAM, Category.ACCOUNTS, "Steam", "Store data")
-                    items += BackupItem(ITEM_ACCOUNTS_GOG, Category.ACCOUNTS, "GOG", "Store data")
-                    items += BackupItem(ITEM_ACCOUNTS_EPIC, Category.ACCOUNTS, "Epic Games", "Store data")
                 }
             }
             if (hasEntry(SAVES_ARCHIVE)) {
                 available += Category.SAVES
                 items += BackupItem(ITEM_SAVES_BACKUPS, Category.SAVES, "Orion save backups", "Saved game archives")
-                items += BackupItem(ITEM_SAVES_CLOUD, Category.SAVES, "Store cloud save state", "Steam, GOG & Epic cloud sync")
+                items += BackupItem(ITEM_SAVES_CLOUD, Category.SAVES, "Store cloud save state", "Steam cloud sync")
                 val saveContainers = meta?.optJSONObject("saveContainers")
                 if (saveContainers != null && saveContainers.length() > 0) {
                     for (key in saveContainers.keys()) {
@@ -552,8 +541,6 @@ object SetupBundle {
 
         val accounts = ArrayList<String>().apply {
             if (items.any { it.id == ITEM_ACCOUNTS_STEAM } || accountsJson?.has("steam") == true) add("Steam")
-            if (items.any { it.id == ITEM_ACCOUNTS_GOG } || accountsJson?.has("gog") == true) add("GOG")
-            if (items.any { it.id == ITEM_ACCOUNTS_EPIC } || accountsJson?.has("epic") == true) add("Epic")
             if (items.any { it.id == ITEM_ACCOUNTS_ITCH } || accountsJson?.has("itch") == true) add("itch.io")
         }
 
@@ -597,6 +584,7 @@ object SetupBundle {
         val hasWallpaper = WineThemeManager.getUserWallpaperFile(app).isFile
 
         items += BackupItem(ITEM_SETTINGS_PREFS, Category.SETTINGS, "App & Wine preferences", "General settings, downloads, setup & playtime")
+        items += BackupItem(ITEM_SETTINGS_THEME, Category.SETTINGS, "Themes", "Current theme, saved presets & backgrounds")
         items += BackupItem(
             ITEM_SETTINGS_LIBRARY,
             Category.SETTINGS,
@@ -694,34 +682,6 @@ object SetupBundle {
             available = steamAcct != null || hasSteamDir,
         )
 
-        val gogAcct = GogAccount(app).read()
-        val hasGogDir = File(app.filesDir, "gog").listFiles()?.isNotEmpty() == true
-        items += BackupItem(
-            ITEM_ACCOUNTS_GOG,
-            Category.ACCOUNTS,
-            "GOG",
-            when {
-                gogAcct != null -> "Signed in"
-                hasGogDir -> "Cached library data"
-                else -> "Not signed in"
-            },
-            available = gogAcct != null || hasGogDir,
-        )
-
-        val epicAcct = EpicAccount(app).read()
-        val hasEpicDir = File(app.filesDir, "epic").listFiles()?.isNotEmpty() == true
-        items += BackupItem(
-            ITEM_ACCOUNTS_EPIC,
-            Category.ACCOUNTS,
-            "Epic Games",
-            when {
-                epicAcct != null -> "Signed in"
-                hasEpicDir -> "Cached library data"
-                else -> "Not signed in"
-            },
-            available = epicAcct != null || hasEpicDir,
-        )
-
         val itchName = ItchAccount(app).name()
         val hasItchDir = File(app.filesDir, "itch").listFiles()?.isNotEmpty() == true
         items += BackupItem(
@@ -745,7 +705,7 @@ object SetupBundle {
             if (saveBackupsCount == 0) "No save backups yet" else "$saveBackupsCount backed-up game folder(s)",
             available = saveBackupsCount > 0,
         )
-        val cloudStores = listOf("steam", "gog", "epic").filter {
+        val cloudStores = listOf("steam").filter {
             File(app.filesDir, "$it/cloud").listFiles()?.isNotEmpty() == true
         }
         items += BackupItem(
@@ -1275,10 +1235,11 @@ object SetupBundle {
 
             // 1. Settings, library, containers & controls
             val includePrefs = ITEM_SETTINGS_PREFS in wantedIds
+            val includeTheme = ITEM_SETTINGS_THEME in wantedIds
             val includeLibrary = ITEM_SETTINGS_LIBRARY in wantedIds
             val includeControls = ITEM_SETTINGS_CONTROLS in wantedIds
             val includeExtras = ITEM_SETTINGS_EXTRAS in wantedIds
-            if (includePrefs || includeLibrary || includeControls || includeExtras) {
+            if (includePrefs || includeTheme || includeLibrary || includeControls || includeExtras) {
                 onProgress(8, "Preparing settings, library & controls…")
                 if (includePrefs || includeLibrary || includeControls) {
                     val filteredZipMap = filterBackupZipEntries(
@@ -1286,7 +1247,12 @@ object SetupBundle {
                         includeLibrary = includeLibrary,
                         includeControls = includeControls,
                         includePrefs = includePrefs,
-                    )
+                    ).toMutableMap()
+                    filteredZipMap["settings/default.json"]?.let { bytes ->
+                        val json = JSONObject(String(bytes))
+                        THEME_KEYS.forEach { json.remove(it) }
+                        filteredZipMap["settings/default.json"] = json.toString().toByteArray()
+                    }
                     val backupStageFile = File(stageDir, BACKUP_FILE)
                     backupStageFile.outputStream().use { Backup.write(it, filteredZipMap) }
                     payloads += ZipPayload(BACKUP_FILE, backupStageFile, stored = true)
@@ -1308,7 +1274,7 @@ object SetupBundle {
                         sfDir.copyRecursively(File(extrasStage, "soundfonts"), overwrite = true)
                     }
                 }
-                if (includePrefs) {
+                if (includeTheme) {
                     // the theme's background pictures, which the saved theme points at
                     app.filesDir.listFiles { f -> f.isFile && f.name.startsWith("theme_background_") }.orEmpty()
                         .forEach { it.copyTo(File(extrasStage, "theme/${it.name}"), overwrite = true) }
@@ -1326,10 +1292,14 @@ object SetupBundle {
                     for (name in SETTINGS_PREF_FILES) {
                         val p = if (name == "default") PreferenceManager.getDefaultSharedPreferences(app)
                         else app.getSharedPreferences(name, Context.MODE_PRIVATE)
-                        val j = Backup.prefsToJson(p.all)
+                        val j = Backup.prefsToJson(p.all.filterKeys { it !in THEME_KEYS })
                         if (j.length() > 0) prefsObj.put(name, j)
                     }
                     meta.put("prefs", prefsObj)
+                }
+                if (includeTheme) {
+                    val all = PreferenceManager.getDefaultSharedPreferences(app).all
+                    meta.put("theme", Backup.prefsToJson(all.filterKeys { it in THEME_KEYS }))
                 }
 
                 if (includeLibrary) {
@@ -1408,11 +1378,9 @@ object SetupBundle {
                 }
             }
 
-            // 3. Store logins (Steam, GOG, Epic) & store library caches/manifests
+            // 3. Store logins (Steam, itch.io) & store library caches/manifests
             val selectedStores = buildList {
                 if (ITEM_ACCOUNTS_STEAM in wantedIds) add("steam")
-                if (ITEM_ACCOUNTS_GOG in wantedIds) add("gog")
-                if (ITEM_ACCOUNTS_EPIC in wantedIds) add("epic")
                 if (ITEM_ACCOUNTS_ITCH in wantedIds) add("itch")
             }
             if (selectedStores.isNotEmpty()) {
@@ -1421,16 +1389,6 @@ object SetupBundle {
                 if ("steam" in selectedStores) {
                     SteamAccount(app).read()?.let { saved ->
                         accountsJson.put("steam", JSONObject().put("name", saved.name).put("token", saved.token))
-                    }
-                }
-                if ("gog" in selectedStores) {
-                    GogAccount(app).read()?.let { tokens ->
-                        accountsJson.put("gog", JSONObject().put("tokens", tokens.toJson()))
-                    }
-                }
-                if ("epic" in selectedStores) {
-                    EpicAccount(app).read()?.let { tokens ->
-                        accountsJson.put("epic", JSONObject().put("tokens", tokens.toJson()))
                     }
                 }
                 if ("itch" in selectedStores) {
@@ -1486,7 +1444,7 @@ object SetupBundle {
                     }
                 }
                 if (wantsSaveCloud) {
-                    for (storeName in listOf("steam", "gog", "epic")) {
+                    for (storeName in listOf("steam")) {
                         val cloudDir = File(app.filesDir, "$storeName/cloud")
                         if (cloudDir.isDirectory) {
                             copyFiltered(cloudDir, File(savesStage, "cloud/$storeName"), storeName) { rel, file, sym ->
@@ -1740,8 +1698,6 @@ object SetupBundle {
             var accountsRestored = 0
             val selectedStores = buildList {
                 if (ITEM_ACCOUNTS_STEAM in wantedIds) add("steam")
-                if (ITEM_ACCOUNTS_GOG in wantedIds) add("gog")
-                if (ITEM_ACCOUNTS_EPIC in wantedIds) add("epic")
                 if (ITEM_ACCOUNTS_ITCH in wantedIds) add("itch")
             }
             if (selectedStores.isNotEmpty()) {
@@ -1755,22 +1711,6 @@ object SetupBundle {
                             val token = s.optString("token")
                             if (name.isNotEmpty() && token.isNotEmpty()) {
                                 SteamAccount(app).save(name, token)
-                                accountsRestored++
-                            }
-                        }
-                    }
-                    if ("gog" in selectedStores) {
-                        accountsJson.optJSONObject("gog")?.optString("tokens")?.takeIf { it.isNotEmpty() }?.let { raw ->
-                            GogAuth.Tokens.fromJson(raw)?.let {
-                                GogAccount(app).save(it)
-                                accountsRestored++
-                            }
-                        }
-                    }
-                    if ("epic" in selectedStores) {
-                        accountsJson.optJSONObject("epic")?.optString("tokens")?.takeIf { it.isNotEmpty() }?.let { raw ->
-                            EpicAuth.Tokens.fromJson(raw)?.let {
-                                EpicAccount(app).save(it)
                                 accountsRestored++
                             }
                         }
@@ -1803,12 +1743,13 @@ object SetupBundle {
 
             // 3. Settings, containers, library, profiles & extras
             val wantPrefs = ITEM_SETTINGS_PREFS in wantedIds
+            val wantTheme = ITEM_SETTINGS_THEME in wantedIds
             val wantLibrary = ITEM_SETTINGS_LIBRARY in wantedIds
             val wantControls = ITEM_SETTINGS_CONTROLS in wantedIds
             val wantExtras = ITEM_SETTINGS_EXTRAS in wantedIds
             var restoredSettings = false
 
-            if (wantPrefs || wantLibrary || wantControls || wantExtras) {
+            if (wantPrefs || wantTheme || wantLibrary || wantControls || wantExtras) {
                 onProgress(76, "Restoring settings, containers & profiles…")
                 openEntry(EXTRAS_ARCHIVE)?.use { ins ->
                     val stage = File(app.cacheDir, "setup_extras_unpack").apply { SafeFiles.delete(this); mkdirs() }
@@ -1818,7 +1759,9 @@ object SetupBundle {
                             File(stage, "collections.json").takeIf { it.isFile }?.copyTo(File(app.filesDir, "collections.json"), overwrite = true)
                         }
                         val theme = File(stage, "theme")
-                        if (wantPrefs && theme.isDirectory) mergeTree(theme, app.filesDir)
+                        // backups made before Themes was its own item carry the pictures with the preferences
+                        val themeWanted = wantTheme || (wantPrefs && meta?.has("theme") != true)
+                        if (themeWanted && theme.isDirectory) mergeTree(theme, app.filesDir)
                         if (wantExtras) {
                             File(stage, "user-wallpaper.png").takeIf { it.isFile }?.let { wp ->
                                 WineThemeManager.getUserWallpaperFile(app).apply { parentFile?.mkdirs() }.also { wp.copyTo(it, overwrite = true) }
@@ -1865,6 +1808,13 @@ object SetupBundle {
                         restoredSettings = true
                     } ?: run {
                         if (restoredSettings) PreferenceManager.getDefaultSharedPreferences(app).edit().commit()
+                    }
+                }
+
+                if (wantTheme) {
+                    meta?.optJSONObject("theme")?.let {
+                        restorePrefsObject(app, JSONObject().put("default", it), SETTINGS_PREF_FILES)
+                        restoredSettings = true
                     }
                 }
 
@@ -1949,7 +1899,7 @@ object SetupBundle {
                         }
                     }
                     if (wantSaveCloud) {
-                        for (storeName in listOf("steam", "gog", "epic")) {
+                        for (storeName in listOf("steam")) {
                             val cloudSrc = File(stage, "cloud/$storeName")
                             if (cloudSrc.isDirectory) {
                                 mergeTree(cloudSrc, File(app.filesDir, "$storeName/cloud"))
