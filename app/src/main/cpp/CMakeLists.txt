@@ -45,6 +45,7 @@ add_library(orion SHARED
         orion/renderer/frame_gen.cpp
         orion/vulkan.c
         orion/renderer/egl.cpp
+        orion/pulse_tap.cpp
         orion/renderer/renderer_jni.cpp
         orion/renderer/shader.cpp
         orion/renderer/window.cpp
@@ -100,6 +101,34 @@ add_library(force_ssbs SHARED
 target_compile_options(force_ssbs PRIVATE -Wall -Wextra -fvisibility=hidden)
 
 target_link_libraries(force_ssbs
+        dl
+)
+
+# AAudio output tap for in-game recording with DirectAudio (loaded via LD_PRELOAD into the guest)
+add_library(audiotap SHARED
+        orion/audiotap.cpp
+)
+
+target_compile_options(audiotap PRIVATE -Wall -Wextra -fvisibility=hidden)
+
+target_link_libraries(audiotap
+        log
+        dl
+        aaudio
+)
+
+# libaaudio.so replacement for the guest (aaudio_fake.cpp): same tap as audiotap plus full AAudio forwarding,
+# installed into the guest's usr/lib as libaaudio.so so dlopen/dlsym-based callers (ALSA android_alsa plugin)
+# are tapped too. Shipped in the APK under its own name so it cannot shadow the system libaaudio in the app process.
+add_library(aaudiofake SHARED
+        orion/aaudio_fake.cpp
+)
+set_target_properties(aaudiofake PROPERTIES OUTPUT_NAME "aaudiotapfake")
+
+target_compile_options(aaudiofake PRIVATE -Wall -Wextra -fvisibility=hidden)
+
+target_link_libraries(aaudiofake
+        log
         dl
 )
 

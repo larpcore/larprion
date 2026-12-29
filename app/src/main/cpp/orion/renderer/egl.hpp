@@ -27,6 +27,7 @@
 #include "xform.hpp"
 #include "frame_gen.hpp"
 #include "fg_pacing.hpp"
+#include "recorder.hpp"
 
 class EGLRenderer {
     private:
@@ -153,6 +154,18 @@ class EGLRenderer {
         bool controlsThumbVisible = false;
         OverlayShader *controlsShader = nullptr;
         void renderControls();                           // the plain or colour-graded program for this frame
+
+        // --- in-game recording (recorder.hpp): the finished picture, without the touch controls, is copied into the video encoder's surface
+        GameRecorder recorder;
+        void captureRecording();                        // render thread: just before the controls are drawn
+        // a still of the game, asked for from any thread and taken by the render thread in the same place
+        std::atomic_bool shotWanted{false};
+        std::mutex shotLock;
+        std::condition_variable shotCv;
+        std::vector<uint8_t> shotPixels;
+        int shotW = 0, shotH = 0;
+        bool shotReady = false;
+        void grabScreenshot(int x, int y, int w, int h);
         int contextMajor = 2;
 
         // --- frame generation (frame_gen.hpp): the scene of each real frame is drawn into a shared buffer, frames between two real ones are
@@ -243,6 +256,14 @@ class EGLRenderer {
         void stageControls(JNIEnv *jenv, const int *tiles, int tileCount, int left, int top, int right, int bottom);
         void setControlsThumb(float x, float y, float radius, float alpha, bool visible);
         void showControls(bool shown);
+        // recording (any thread but the render thread; both wait for the render thread). start takes over the window (a reference), true when recording
+        bool startRecording(ANativeWindow *encoderWindow, int fps);
+        void stopRecording();
+        void setRecordingPaused(bool paused) { recorder.setPaused(paused); }
+        void setRecordingOverlay(const uint8_t *pixels, int w, int h, int x, int y) { recorder.setOverlay(pixels, w, h, x, y); }
+        /** A still of the game as it is drawn, without the touch controls: RGBA rows from the top. Waits up to two seconds for a frame. */
+        bool screenshot(std::vector<uint8_t> &pixels, int &w, int &h);
+        void gameSize(int &w, int &h) { w = shownWidth(); h = shownHeight(); }
         void nudgeControls();                           // draws them now if they changed and no frame has come
         std::atomic_bool controlsWaiting{false};        // rows staged that no frame has shown yet
         void requestRenderer(bool sceneChanged = true);     // false for a pointer move: nothing in the picture changed

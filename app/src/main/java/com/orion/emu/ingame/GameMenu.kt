@@ -271,7 +271,7 @@ private fun Modifier.touchButton(tint: Int): Modifier = drawWithCache {
 
 /** Four tiles to a row while two rows hold them all, else five: the menu stays low over the game. */
 private fun columns(session: GameSession, microphone: Boolean): Int {
-    val tiles = 7 + listOf(session.friends != null, session.pictureInPictureAvailable, session.logs != null, microphone).count { it }
+    val tiles = 9 + listOf(session.friends != null, session.pictureInPictureAvailable, session.logs != null, microphone).count { it }
     return if (tiles <= 8) 4 else 5
 }
 
@@ -308,6 +308,8 @@ private fun ColumnScope.MainPage(session: GameSession, microphone: Boolean, acti
         }
         if (session.pictureInPictureAvailable) add { Tile(Icons.Window, "Picture in picture", it) { actions.close(); session.enterPictureInPicture() } }
         if (session.logs != null) add { Tile(Icons.Log, "Logs", it.padReturn(Page.LOGS.name)) { open(Page.LOGS) } }
+        add { Tile(Icons.Picture, "Screenshot", it) { actions.close(); session.takeScreenshot() } }
+        add { Tile(Icons.Record, if (session.recording) "Stop recording" else "Record", it, on = session.recording) { actions.close(); session.toggleRecording() } }
         add { HoldTile(Icons.Power, "Hold to exit", it) { session.leave() } }
     }
     val columns = columns(session, microphone)

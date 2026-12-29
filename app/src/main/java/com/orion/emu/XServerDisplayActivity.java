@@ -103,6 +103,11 @@ import com.orion.emu.ingame.PowerGoal;
 import com.orion.emu.widget.ControlsOverlay;
 import com.orion.emu.widget.InputControlsView;
 import com.orion.emu.widget.TouchpadView;
+import com.orion.emu.widget.GameRecorder;
+import com.orion.emu.widget.DirectAudioTap;
+import com.orion.emu.widget.Screenshot;
+import com.orion.emu.widget.RecordingSettings;
+import com.orion.emu.ingame.RecordingBadge;
 import com.orion.emu.widget.TouchscreenGestures;
 import com.orion.emu.widget.XServerView;
 import com.orion.emu.winhandler.MouseEventFlags;
@@ -149,6 +154,9 @@ import cn.sherlock.com.sun.media.sound.SF2Soundbank;
 
 public class XServerDisplayActivity extends AppCompatActivity implements GameSession {
     private XServerView xServerView;
+    private RecordingBadge recordingBadge;          // the recording clock over the game
+    private GameRecorder gameRecorder;                  // in-game video recording, made when first used
+    private PulseAudioComponent pulseAudioComponent;    // what the recording takes the game's sound from; null with ALSA/DirectAudio
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
     private XEnvironment environment;
@@ -1105,6 +1113,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         // Check if we are entering Picture-in-Picture mode
         if (!isInPictureInPictureMode()) {
             unregisterAudioRouteWatcher();
+            if (gameRecorder != null) gameRecorder.stop(null);      // the screen is going away: the recording ends here
+            if (recordingBadge != null) recordingBadge.refresh();
             // Only pause environment and xServerView if not in PiP mode; the view first (Pipetto 8ff802e9)
             xServerView.onPause();
 
@@ -1248,6 +1258,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         exiting = true;
         closing = true;
         unregisterStorageWatch();
+        if (gameRecorder != null) gameRecorder.stop(null);
+        if (recordingBadge != null) recordingBadge.refresh();
         unregisterAudioRouteWatcher();
         if (achievementWatch != null) achievementWatch.stop();
         if (steamWatch != null) {
@@ -1258,6 +1270,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
+                // the video must be finished before the renderer is destroyed and the process restarts
+                if (gameRecorder != null) gameRecorder.awaitStopped(8000);
                 savePlaytimeData(); // Save on destroy
                 handler.removeCallbacks(savePlaytimeRunnable);
                 if (midiHandler != null) midiHandler.stop();
@@ -1310,6 +1324,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (powerGoal != null) powerGoal.stop();
         unregisterStorageWatch();
         if (performanceBooster != null) performanceBooster.stop();
+        if (gameRecorder != null) gameRecorder.stop(null);
         super.onDestroy();
     }
 
@@ -1841,9 +1856,82 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     @Override
+    public boolean getRecording() {
+        return gameRecorder != null && gameRecorder.isRecording();
+    }
+
+    @Override
+    public void toggleRecording() {
+        if (xServerView == null) return;
+        if (gameRecorder == null) {
+            GameRecorder.AudioTap tap = pulseAudioComponent != null
+                    ? pulseAudioComponent
+                    : new DirectAudioTap(new File(imageFs.getTmpDir(), "orion_audio_tap.sock"));
+            gameRecorder = new GameRecorder(this, xServerView, tap, layer.getHud());
+        }
+        final GameRecorder recorder = gameRecorder;
+        if (recorder.isRecording()) {
+            recorder.stop(() -> layer.notice("Recording", "Saved to Movies/Orion"));
+            if (recordingBadge != null) recordingBadge.refresh();
+        } else if (recorder.isStopping()) {
+            layer.notice("Recording", "Still saving the last recording");
+        } else {
+            final RecordingSettings settings = RecordingSettings.load(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this));
+            // starting waits for the render thread: not on the UI thread
+            new Thread(() -> {
+                boolean ok = recorder.start(settings);
+                runOnUiThread(() -> {
+                    if (recordingBadge != null) recordingBadge.refresh();
+                    if (!ok) {
+                        layer.notice("Recording", "Could not start recording");
+                    } else if (recorder.hasAudio()) {
+                        layer.notice("Recording", "Started");
+                    } else if (recorder.getAudioError().isEmpty()) {
+                        layer.notice("Recording", "Started without sound");
+                    } else if (!isFinishing() && !isDestroyed()) {
+                        layer.notice("Recording", "Started without sound: " + recorder.getAudioError());
+                    }
+                });
+            }, "GameRecorder-start").start();
+        }
+    }
+
+    @Override
+    public boolean getRecordingPaused() {
+        return gameRecorder != null && gameRecorder.isPaused();
+    }
+
+    @Override
+    public long getRecordingElapsedMs() {
+        return gameRecorder != null ? gameRecorder.getElapsedMs() : 0L;
+    }
+
+    @Override
+    public void toggleRecordingPause() {
+        if (gameRecorder == null || !gameRecorder.isRecording()) return;
+        gameRecorder.setPaused(!gameRecorder.isPaused());
+        if (recordingBadge != null) recordingBadge.refresh();
+    }
+
+    @Override
+    public void takeScreenshot() {
+        if (xServerView == null) return;
+        // waits for the render thread: not on the UI thread
+        new Thread(() -> {
+            boolean ok = Screenshot.save(this, xServerView);
+            if (layer != null) {
+                layer.notice("Screenshot", ok ? "Saved to Pictures/Orion" : "Could not take a screenshot");
+            } else {
+                runOnUiThread(() -> showToast(this, ok ? "Screenshot saved to Pictures/Orion" : "Could not take a screenshot"));
+            }
+        }, "Screenshot").start();
+    }
+
+    @Override
     public void onPictureInPictureModeChanged(boolean inPictureInPicture, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPictureInPicture, newConfig);
         layer.getHud().setAlpha(inPictureInPicture ? 0f : 1f);
+        if (recordingBadge != null) recordingBadge.setSuppressed(inPictureInPicture);
         // the touch buttons keep their full-screen places, so in the small window they are not drawn
         if (inputControlsView != null) inputControlsView.setAlpha(inPictureInPicture ? 0f : 1f);
     }
@@ -2212,6 +2300,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                     micPipe
             );
             environment.addComponent(pulseAudio);
+            pulseAudioComponent = pulseAudio;
             if (micPipe != null) environment.addComponent(new MicrophoneComponent(micPipe, pulseAudio::isRecorded));
             uiHandler().post(this::registerAudioRouteWatcher);
         } else if (audioDriver.equals("directaudio")) {
@@ -2328,6 +2417,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
         rootView.addView(layer.getHud());
         layer.startHud();
+        recordingBadge = new RecordingBadge(this, this);
+        rootView.addView(recordingBadge, new FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // a game without a choice of its own has its container's
         String ownStretch = shortcut != null ? shortcut.getExtra("fullscreenStretched") : "";

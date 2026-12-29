@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cmath>
+#include <future>
 #include <android/bitmap.h>
 
 #define LOG_TAG "EGLRenderer"
@@ -123,6 +124,7 @@ void EGLRenderer::renderingThreadLoop() {
         
         if (stopped) {
             printf("Stopping renderingThread");
+            recorder.stop(display);
             if (display != EGL_NO_DISPLAY && (surface != EGL_NO_SURFACE || context != EGL_NO_CONTEXT)) {
                 eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 if (surface != EGL_NO_SURFACE) destroyEGLSurface();
@@ -313,13 +315,16 @@ EGLBoolean EGLRenderer::drawFrame() {
         renderCursor();
     
     drawShader->disable();
+    captureRecording();
     renderControls();
         
     if (!magnifierEnabled && !fullscreen) {
         glDisable(GL_SCISSOR_TEST);
     }
     
-    return eglSwapBuffers(display, surface);
+    EGLBoolean swapped = eglSwapBuffers(display, surface);
+    recorder.flush(display, surface, context);
+    return swapped;
 }
 
 void EGLRenderer::applySurfaceViewport() {
@@ -491,6 +496,7 @@ void EGLRenderer::presentScene(GLuint texture, int sceneWidth, int sceneHeight) 
     if (cursorVisible)
         renderCursor();
     drawShader->disable();
+    captureRecording();
     renderControls();
     if (!magnifierEnabled && !fullscreen)
         glDisable(GL_SCISSOR_TEST);
@@ -551,6 +557,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
             }
             presentScene(frameGen.realTexture(), sceneWidth, sceneHeight);
             result = eglSwapBuffers(display, surface);
+            recorder.flush(display, surface, context);
             viewportNeedsUpdate = true;
             return true;
         }
@@ -642,6 +649,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
         if (timed && presentationTime)
             presentationTime(display, surface, (EGLnsecsANDROID) std::chrono::duration_cast<std::chrono::nanoseconds>(when.time_since_epoch()).count());
         result = eglSwapBuffers(display, surface);
+        recorder.flush(display, surface, context);
         fgShownSince++;
     };
 
@@ -1448,6 +1456,7 @@ void EGLRenderer::destroyEGLSurface() {
 }
 
 void EGLRenderer::destroyEGLContext() {
+    recorder.stop(display);
     frameGen.destroy();
     {
         std::lock_guard<std::mutex> lock(controlsLock);
@@ -1778,4 +1787,102 @@ void EGLRenderer::renderControls() {
     if (scissor)
         glEnable(GL_SCISSOR_TEST);
     applySurfaceViewport();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// In-game recording (recorder.hpp)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+// Render thread. The picture sits where the display shows it: in the fitted view unless the game is shown fullscreen.
+void EGLRenderer::captureRecording() {
+    const bool shot = shotWanted.load();
+    if ((!recorder.active() && !shot) || surface == EGL_NO_SURFACE || surfaceWidth <= 0 || surfaceHeight <= 0)
+        return;
+    int x = 0, y = 0, w = surfaceWidth, h = surfaceHeight;
+    if (!fullscreen && viewTransformation.viewWidth > 0 && viewTransformation.viewHeight > 0) {
+        x = std::clamp(viewTransformation.viewOffsetX, 0, surfaceWidth - 1);
+        y = std::clamp(viewTransformation.viewOffsetY, 0, surfaceHeight - 1);
+        w = std::min(viewTransformation.viewWidth, surfaceWidth - x);
+        h = std::min(viewTransformation.viewHeight, surfaceHeight - y);
+    }
+    if (shot && shotWanted.exchange(false))
+        grabScreenshot(x, y, w, h);
+    if (recorder.active())
+        recorder.capture(x, y, w, h, surfaceHeight);
+}
+
+// Render thread, with the screen's surface current and the picture drawn: reads it back, top row first and opaque.
+void EGLRenderer::grabScreenshot(int x, int y, int w, int h) {
+    std::vector<uint8_t> pixels((size_t) w * h * 4);
+    GLint pack = 4, readFbo = 0;
+    glGetIntegerv(GL_PACK_ALIGNMENT, &pack);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint) readFbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, pack);
+    const size_t row = (size_t) w * 4;
+    std::vector<uint8_t> tmp(row);
+    for (int i = 0; i < h / 2; i++) {
+        uint8_t *top = pixels.data() + i * row, *bottom = pixels.data() + (size_t) (h - 1 - i) * row;
+        memcpy(tmp.data(), top, row);
+        memcpy(top, bottom, row);
+        memcpy(bottom, tmp.data(), row);
+    }
+    for (size_t i = 3; i < pixels.size(); i += 4)
+        pixels[i] = 255;
+    {
+        std::lock_guard<std::mutex> guard(shotLock);
+        shotPixels.swap(pixels);
+        shotW = w;
+        shotH = h;
+        shotReady = true;
+    }
+    shotCv.notify_all();
+}
+
+bool EGLRenderer::screenshot(std::vector<uint8_t> &pixels, int &w, int &h) {
+    {
+        std::lock_guard<std::mutex> guard(shotLock);
+        shotReady = false;
+        shotPixels.clear();
+    }
+    shotWanted = true;
+    requestRenderer(true);                          // a frame has to be drawn for it, even when the game is still
+    std::unique_lock<std::mutex> lock(shotLock);
+    if (!shotCv.wait_for(lock, std::chrono::seconds(2), [this] { return shotReady; })) {
+        shotWanted = false;
+        return false;
+    }
+    pixels.swap(shotPixels);
+    w = shotW;
+    h = shotH;
+    return w > 0 && h > 0;
+}
+
+bool EGLRenderer::startRecording(ANativeWindow *encoderWindow, int fps) {
+    auto result = std::make_shared<std::promise<bool>>();
+    std::future<bool> done = result->get_future();
+    queueEvent([this, encoderWindow, fps, result]() {
+        bool ok = false;
+        if (display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE && context != EGL_NO_CONTEXT && contextMajor >= 3)
+            ok = recorder.start(display, config, encoderWindow, fps);
+        else
+            ANativeWindow_release(encoderWindow);
+        result->set_value(ok);
+    });
+    if (done.wait_for(std::chrono::seconds(3)) != std::future_status::ready)
+        return false;       // the caller stops the recording too, which also undoes a start that comes late
+    return done.get();
+}
+
+void EGLRenderer::stopRecording() {
+    auto result = std::make_shared<std::promise<void>>();
+    std::future<void> done = result->get_future();
+    queueEvent([this, result]() {
+        recorder.stop(display);
+        result->set_value();
+    });
+    done.wait_for(std::chrono::seconds(3));
 }
