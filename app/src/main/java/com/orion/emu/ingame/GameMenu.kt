@@ -529,7 +529,7 @@ private fun ScreenPage(session: GameSession, actions: MenuActions) {
     SettingsGroup(null) {
         SettingRow("Colour", Modifier.padReturn(Page.COLOUR.name), icon = Icons.Palette, value = preset?.let { "${it.label} ${session.colorStrength} %" } ?: "Off", onClick = { open(Page.COLOUR) })
         SettingRow("Frame rate", Modifier.padReturn(Page.FRAMES.name), icon = Icons.Timer, value = if (session.fpsLimit > 0) "${session.fpsLimit} FPS" else "No limit", onClick = { open(Page.FRAMES) })
-        SettingRow("Upscaler", Modifier.padReturn(Page.UPSCALER.name), icon = Icons.Pixels, value = if (session.upscaler == 1) "NVIDIA NIS" else "GSR 1", onClick = { open(Page.UPSCALER) })
+        SettingRow("Upscaler", Modifier.padReturn(Page.UPSCALER.name), icon = Icons.Pixels, value = when (session.upscaler) { 1 -> "NVIDIA NIS"; 2 -> "AMD FSR 1"; 3 -> "Off"; 4 -> "Auto"; else -> "GSR 1" }, onClick = { open(Page.UPSCALER) })
         SettingRow("Power", Modifier.padReturn(Page.POWER.name), icon = Icons.Sun, value = session.power.state().let { st -> if (st.goalMinutes > 0) "Play for ${duration(st.goalMinutes)}" else PowerPlan.NAMES.getOrNull(st.preset) }, onClick = { open(Page.POWER) })
         SettingRow("Orion FG", Modifier.padReturn(Page.FRAMEGEN.name), icon = Icons.Bolt, value = session.frameGen.let { if (it.enabled) "On" else "Off" }, onClick = { open(Page.FRAMEGEN) })
     }
@@ -569,24 +569,66 @@ private val FRAME_CHOICES = listOf(30, 45, 60, 90, 120)
 @Composable
 private fun UpscalerPage(session: GameSession) {
     var kind by remember { mutableStateOf(session.upscaler) }
-    var sharpness by remember { mutableStateOf(session.nisSharpness) }
+    var nis by remember { mutableStateOf(session.nisSharpness) }
+    var fsr by remember { mutableStateOf(session.fsrSharpness) }
+    var gsr by remember { mutableStateOf(session.gsrSharpness) }
+    var autoSharpen by remember { mutableStateOf(session.autoSharpen) }
     SettingsGroup(null) {
         Label("When the game is shown larger than it renders")
-        Segmented(listOf("GSR 1", "NVIDIA NIS"), if (kind == 1) 1 else 0, Modifier.fillMaxWidth()) {
-            kind = if (it == 1) 1 else 0
-            session.upscaler = kind
+        val choices = listOf(4 to "Auto", 0 to "GSR 1", 1 to "NVIDIA NIS", 2 to "AMD FSR 1", 3 to "Off")
+        choices.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { (value, label) ->
+                    Pick(label, kind == value, Modifier.weight(1f)) {
+                        kind = value
+                        session.upscaler = value
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
         }
     }
-    if (kind == 1) {
-        LabelledSlider("NIS sharpness", "$sharpness %", sharpness / 100f, 0f..1f) {
-            sharpness = (it * 20).roundToInt() * 5
-            session.nisSharpness = sharpness
-        }
-        Text("Style and sharpness from NVIDIA Image Scaling 1.0.3. Higher values sharpen edges more; 25 % is a light touch.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
-    } else {
-        Text("Snapdragon Game Super Resolution 1: an edge-aware upscaler with sharpness that grows with the scale. Needs OpenGL ES 3.1; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    if (kind == 4) {
+        Text("Auto: uses the cheapest upscaler this GPU can run, in order of preference: GSR 1 (OpenGL ES 3.1), NVIDIA NIS or AMD FSR 1 (OpenGL ES 3.0), then plain scaling. FSR at 1.00 stops skips RCAS and runs EASU in a single pass.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
-    Text("Sharpening near 1× stays with AMD FSR 1 RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    if (kind == 0 || kind == 4) {
+        LabelledSlider("GSR sharpness", "$gsr %", (gsr - 50) / 100f, 0f..1f) {
+            gsr = 50 + (it * 20).roundToInt() * 5
+            session.gsrSharpness = gsr
+        }
+        if (kind == 0)
+            Text("Snapdragon Game Super Resolution 1: an edge-aware upscaler whose sharpness grows with the scale. 100 % follows the automatic sharpness; lower is softer, higher is sharper. Needs OpenGL ES 3.1; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    }
+    if (kind == 1 || kind == 4) {
+        LabelledSlider("NIS sharpness", "$nis %", nis / 100f, 0f..1f) {
+            nis = (it * 20).roundToInt() * 5
+            session.nisSharpness = nis
+        }
+        if (kind == 1)
+            Text("Style and sharpness from NVIDIA Image Scaling 1.0.3. Higher values sharpen edges more; 25 % is a light touch.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    }
+    if (kind == 2 || kind == 4) {
+        LabelledSlider("FSR RCAS sharpness", String.format(Locale.US, "%.2f stops", fsr / 100f), fsr / 100f, 0f..1f) {
+            fsr = (it * 20).roundToInt() * 5
+            session.fsrSharpness = fsr
+        }
+        if (kind == 2)
+            Text("AMD FidelityFX Super Resolution 1: edge-adaptive spatial upscaling (EASU) followed by RCAS sharpening. Lower stops sharpen more: 0.00 is maximum, 0.20 is FSR's default, 1.00 turns RCAS off (EASU only, fully soft). Needs OpenGL ES 3.0; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    }
+    if (kind == 3) {
+        Text("Off: windows are shown with plain scaling and no upscaler or automatic sharpening. Display › Scaling chooses linear (Smooth) or nearest (Sharp pixels).", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    }
+    if (kind != 3) {
+        SettingsGroup("Advanced") {
+            SwitchRow(
+                "Auto sharpen near 1×", Icons.Pixels, autoSharpen,
+                detail = "Light AMD FSR 1 RCAS sharpening when a window is shown at almost its own size",
+            ) {
+                autoSharpen = it
+                session.autoSharpen = it
+            }
+        }
+    }
 }
 
 @Composable
@@ -603,6 +645,7 @@ private fun FrameGenPage(session: GameSession) {
     }
     LaunchedEffect(Unit) {
         while (true) {
+            fg = session.frameGen
             stats = session.frameGenStats()
             delay(500)
         }
@@ -632,7 +675,7 @@ private fun FrameGenPage(session: GameSession) {
                 listOf(60, 90, 120, 144).forEach { Pick("$it", fg.target == it, Modifier.weight(1f)) { change(fg.copy(target = it)) } }
             }
         }
-        SwitchRow("Force the setting", Icons.Bolt, fg.force, detail = if (fg.mode == 2) "Keep aiming at the target frame rate even when the GPU is too busy for it (it may stutter or slow the game)" else "Keep this many frames even when the GPU is too busy for it (it may stutter or slow the game)") { change(fg.copy(force = it)) }
+        SwitchRow("Force the setting", Icons.Bolt, fg.force, detail = if (fg.mode == 2) "Keep aiming at the target even when the GPU is too busy or the display is slower (it may stutter or slow the game). Loading stalls and unavailable hardware still stop generation." else "Keep this multiplier even when the GPU is too busy or the display is slower (it may stutter or slow the game). Loading stalls and unavailable hardware still stop generation.") { change(fg.copy(force = it)) }
         Label("Engine")
         Segmented(listOf("Balanced", "Quality"), if (fg.quality) 1 else 0, Modifier.fillMaxWidth()) { change(fg.copy(quality = it == 1)) }
         Text(if (fg.quality) "More careful where things cross, and costs the GPU more (about 40 % more on a Snapdragon 888)" else "Lighter on the GPU: the right one for most games", color = InkSoft, style = MaterialTheme.typography.bodySmall)
@@ -653,8 +696,8 @@ private fun FrameGenPage(session: GameSession) {
         val gameFps = "%.0f".format(stats.gameFps)
         val line = when (stats.state) {
             2 -> "Game $gameFps FPS  →  shown ${"%.0f".format(stats.shownFps)} FPS  (${"%.1f".format(stats.multiplier)}×, ${"%.1f".format(stats.ms)} ms a frame)"
-            1 -> if (stats.gameFps > 0) "Game $gameFps FPS: not generating (too slow, too fast or paused)" else "Waiting for the game's frames"
-            4 -> "Game $gameFps FPS: paused for a while, the GPU is too busy for generated frames at this pace. It tries again by itself; Force the setting keeps it on"
+            1 -> if (stats.gameFps > 0) "Game $gameFps FPS: FG is on but idle (waiting for stable frames or paused)" else "FG is on: waiting for the game's frames"
+            4 -> if (fg.force) "Game $gameFps FPS: generation is held even though Force is on; check the engine and renderer status" else "Game $gameFps FPS: paused for a while, the GPU is too busy for generated frames at this pace. It tries again by itself"
             else -> ""
         }
         if (line.isNotEmpty()) Text(line, color = InkSoft, style = MaterialTheme.typography.bodySmall)

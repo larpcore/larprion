@@ -92,8 +92,8 @@ class PerformanceHud(context: Context) : View(context) {
     private var heard = false
     private var api: GraphicsInUse.Api? = null
     private var reading: FrameStats.Reading? = null
-    /** What frame generation is doing, while it is making frames: {state, multiplier, the game's frame rate, the frame rate shown, GPU ms}. */
-    private var generating: FloatArray? = null
+    /** One native snapshot per HUD tick, shared by the pill and the metric row. */
+    private var frameGenReading: FloatArray? = null
 
     // the phone's own numbers are read on a thread of their own: the GPU clock needs a short wait between two reads
     private var sampler: Handler? = null
@@ -192,7 +192,10 @@ class PerformanceHud(context: Context) : View(context) {
 
     private fun refresh() {
         reading = frames.read(System.nanoTime())
-        generating = frameGen?.invoke()?.takeIf { it.size >= 5 && it[0].toInt() == 2 }
+        frameGenReading = runCatching { frameGen?.invoke() }
+            .getOrNull()
+            ?.takeIf { it.size >= 5 }
+            ?.copyOf()
         invalidate()
     }
 
@@ -220,12 +223,11 @@ class PerformanceHud(context: Context) : View(context) {
             else layers?.let { list.add(Entry("api", "API", it.direct3d, AMBER)) }
         }
         if (shown(HudItem.UPSCALER)) scaling?.let { ask -> list.add(Entry("scale", "SCALE", scalingText(ask()), COOL)) }
-        if (shown(HudItem.FRAMEGEN)) frameGen?.let { ask ->
-            val v = ask()
+        if (shown(HudItem.FRAMEGEN)) frameGenReading?.let { v ->
             // the game's own frame rate, then the frame rate on the screen with the generated frames in it, and how many frames come of each game frame
             when (v[0].toInt()) {
                 2 -> list.add(Entry("fg", "FG", listOf(Cell(String.format(Locale.US, "%.1f×", v[1]), "0.0×"), Cell(String.format(Locale.US, "%.1f ms", v[4]), "00.0 ms")), AMBER, live = true))
-                1 -> if (v[2] > 0) list.add(Entry("fg", "FG", String.format(Locale.US, "idle · %.0f", v[2]), SOFT))
+                1 -> list.add(Entry("fg", "FG", if (v[2] > 0) String.format(Locale.US, "on · idle · %.0f", v[2]) else "on · waiting", SOFT))
                 3 -> list.add(Entry("fg", "FG", "unavailable", SOFT))
                 4 -> list.add(Entry("fg", "FG", "paused · heavy", SOFT))
             }
@@ -410,14 +412,14 @@ class PerformanceHud(context: Context) : View(context) {
 
     /** The frame rate: the game's own, and while frames are being generated that, then the rate with them, "30 → 90". */
     private fun rate(): String {
-        val fg = generating
-        if (fg != null) return String.format(Locale.US, "%.0f → %.0f", fg[2], fg[3])
+        val fg = frameGenReading?.takeIf { it[0].toInt() == 2 }
+        if (fg != null && fg[2] > 0 && fg[3] > 0) return String.format(Locale.US, "%.0f → %.0f", fg[2], fg[3])
         return reading?.let { String.format(Locale.US, "%.0f", it.fps) } ?: "–"
     }
     private fun low() = reading?.let { String.format(Locale.US, "%.0f", it.low) } ?: "–"
     private fun frameTime() = reading?.times?.lastOrNull()?.let { String.format(Locale.US, "%.1f ms", it) } ?: "– ms"
 
-    private fun rateWidth(size: Float) = room("rate$size", listOf("00", "000 → 000".takeIf { generating != null } ?: "00", rate()), size, bold)
+    private fun rateWidth(size: Float) = room("rate$size", listOf("00", "000 → 000".takeIf { frameGenReading?.getOrNull(0)?.toInt() == 2 } ?: "00", rate()), size, bold)
 
     private fun pill(canvas: Canvas) {
         val number = rateWidth(dp(17f))
@@ -576,6 +578,7 @@ class PerformanceHud(context: Context) : View(context) {
                 1 -> "GSR $times"
                 2 -> "Sharpen $times"
                 3 -> "NIS $times"
+                4 -> "FSR $times"
                 else -> if (state shr 8 == 0) "–" else "off $times"
             }
         }

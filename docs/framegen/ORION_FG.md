@@ -1,11 +1,16 @@
 # Orion FG (frame generation on Orion's own terms)
 
 Orion FG is Orion's frame generation: the renderer hook in `cpp/orion/renderer/frame_gen.*` and `fg_pacing.hpp`, over the dense-flow
-engine vendored from ZeroFG 1.2.2 (credit stays in `ATTRIBUTION.md`, `NOTICE.md` and Settings > credits; the licence is Apache-2.0 or
+engine vendored from ZeroFG 1.3.0 (credit stays in `ATTRIBUTION.md`, `NOTICE.md` and Settings > credits; the licence is Apache-2.0 or
 GPL-2.0-or-later, used under Apache-2.0). In the app it is called **Orion FG** (in-game menu > Display > Orion FG).
 
 This file records what was changed for Orion, how each change was checked, and **what has and has not been run on a phone**.
 Written 2026-12-17; the phone (OPPO CPH2763, Mali-G615 MC2) was not attached while this work was done.
+
+**Updated 2026-12-30 to ZeroFG 1.3.0** (HUD S.H.I.E.L.D., Motion R.A.N.G.E., Clean S.C.O.U.T., F0 blend by phase). Orion's
+Vulkan 1.1/sync2 shim, SPIR-V 1.3 shader build, half-precision final pass, pipeline cache and cost tiers are carried forward;
+`df_final_lite` now blends by phase/time like 1.3 and applies the HUD rule at its store. The measurements below predate this update
+unless noted; the 1.3.0 shaders compile and the engine builds for Android, but the updated engine has not been re-timed on a phone.
 
 ## The lab (`tools/fgrig`, all on the PC)
 | Tool | What it does |
@@ -134,8 +139,9 @@ Phone-tested, not in a game yet. The lab rig cross-built for Android ran real fo
 
 ## 9. The fast tier (tier 2 of the ladder), 2026-12-18
 Target set by the owner: a generated frame at 1.5 to 3 ms of GPU, never over 5 ms, on the Mali-G615 MC2, with the picture still good. Tier 1 measured 6.1 to 6.7 ms at 720p x2.
-* New `kDfFast` (zerofg.h): `shaders/df/df_final_lite.comp` replaces the final pass (two flow reads, two bilinear samples weighed by how well each side's flow agrees with the motion, the HUD rule;
-  no halo disguise, no clean-up: `LITE_CLEAN` is off), the camera search reaches +-8 instead of +-12 (`df_cam_fast`, `df_patch_q8_fast`), one patch iteration, coarse flow and two steps implied.
+* New `kDfFast` (zerofg.h): `shaders/df/df_final_lite.comp` replaces the final pass (two flow reads, two bilinear samples blended by
+  phase/time as in 1.3's F0, the HUD rule at the store; no halo disguise, no clean-up: `LITE_CLEAN` is off), the camera search
+  reaches +-8 instead of +-12 (`df_cam_fast`, `df_patch_q8_fast`), one patch iteration, coarse flow and two steps implied.
 * **Measured on the phone (rig, real footage, 720p x2, Mali-G615 MC2, `fgrig --trace`, runs 12 s apart because back-to-back runs push the phone into a slower clock state, 9 ms instead of 3):**
   tier 1 half precision 6.1-6.7 ms; fast with clean-up 3.3 ms; **fast as shipped 2.66-2.76 ms** (downB 0.47-0.51, patch 0.96-0.98, final 0.87-0.92, cam 0.13, dense/up/cut 0.25).
   Without the clean-up stores the final pass fell 1.15 -> 0.85 ms (-0.12 dB); one iteration instead of two saves 0.2 ms (-0.08 dB).

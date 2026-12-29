@@ -291,7 +291,10 @@ EGLBoolean EGLRenderer::drawFrame() {
     if (drawFrameGenerated(generated))
         return generated;
     
-    glClear(GL_COLOR_BUFFER_BIT);
+    // a single opaque window that fills the visible area covers every pixel, so the frame does not need clearing (or blending)
+    const bool fullCover = firstWindowCoversVisibleArea();
+    if (!fullCover)
+        glClear(GL_COLOR_BUFFER_BIT);
     prepareDisplayTransform();
     
     chooseFilter();
@@ -302,12 +305,16 @@ EGLBoolean EGLRenderer::drawFrame() {
     drawShader->use();
     glUniform2f(drawShader->getUniformLoc("viewSize"), shownWidth(), shownHeight());
         
+    if (fullCover)
+        setBlendEnabled(false);
     renderWindows();
+    if (fullCover)
+        setBlendEnabled(true);
 
     if (frameFilter >= 0) {     // a frame without a window says nothing about the filter
         int drawn = frameFilter | (static_cast<int>(filterScale * 100.0f + 0.5f) << 8);
         if ((drawnFilter.exchange(drawn) & 0xff) != frameFilter) {
-            static const char *names[] = { "plain", "upscale (GSR 1)", "sharpen (RCAS)", "upscale (NIS)" };
+            static const char *names[] = { "plain", "upscale (GSR 1)", "sharpen (RCAS)", "upscale (NIS)", "upscale (FSR 1)" };
             __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "windows now drawn: %s at %.2fx", names[frameFilter], filterScale);
         }
     }
@@ -319,7 +326,7 @@ EGLBoolean EGLRenderer::drawFrame() {
     renderControls();
         
     if (!magnifierEnabled && !fullscreen) {
-        glDisable(GL_SCISSOR_TEST);
+        setScissorEnabled(false);
     }
     
     EGLBoolean swapped = eglSwapBuffers(display, surface);
@@ -329,9 +336,97 @@ EGLBoolean EGLRenderer::drawFrame() {
 
 void EGLRenderer::applySurfaceViewport() {
     if (magnifierEnabled && !fullscreen)
-        glViewport(viewTransformation.viewOffsetX, viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);
+        setViewport(viewTransformation.viewOffsetX, viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);
     else
-        glViewport(0, 0, surfaceWidth, surfaceHeight);
+        setViewport(0, 0, surfaceWidth, surfaceHeight);
+}
+
+int EGLRenderer::resolvedUpscaler() const {
+    const int chosen = upscaler.load();
+    if (chosen != 4)
+        return chosen;
+    // Auto: the cheapest single-pass upscaler this context can run, falling back in capability order.
+    if (gsrShader != nullptr && gsrShader->isValid())
+        return 0;
+    if (nisShader != nullptr && nisShader->isValid())
+        return 1;
+    const bool fsrEasu = fsrEasuShader != nullptr && fsrEasuShader->isValid();
+    const bool fsrRcas = fsrSharpness.load() >= 0.999f || (fsrRcasShader != nullptr && fsrRcasShader->isValid());
+    if (fsrEasu && fsrRcas)
+        return 2;
+    return 3;
+}
+
+bool EGLRenderer::firstWindowCoversVisibleArea(bool ignoreTransform) {
+    if (testFps.load() > 0 || renderableWindows.empty())
+        return false;
+    if (!ignoreTransform) {
+        // The window has to cover the whole framebuffer, not just the X screen: no zoom, cursor-follow offset or fitted-view bars.
+        if (magnifierEnabled && (magnifierZoom != 1.0f || screenOffsetYRelativeToCursor))
+            return false;
+        if (magnifierEnabled && !fullscreen
+                && (viewTransformation.viewOffsetX != 0 || viewTransformation.viewOffsetY != 0
+                    || viewTransformation.viewWidth < surfaceWidth || viewTransformation.viewHeight < surfaceHeight))
+            return false;
+    }
+    const int ox = shownOriginX(), oy = shownOriginY();
+    const int w = shownWidth(), h = shownHeight();
+    if (w <= 0 || h <= 0)
+        return false;
+    for (const auto &renderable : renderableWindows) {
+        if (renderable == nullptr)
+            continue;
+        Window *window = renderable->window.get();
+        if (window == nullptr || window->destroyed || window->isHidden())
+            continue;
+        Drawable *external = window->externalContent.load(std::memory_order_acquire);
+        Drawable *drawable = external != nullptr ? external : window->drawable.get();
+        if ((!window->hasContent && external == nullptr) || drawable == nullptr)
+            return false;
+        // This optimization skips both the clear and alpha blending. A window that merely has pixels may still
+        // contain transparent texels, which must reveal the framebuffer underneath it. Restrict the fast path
+        // to X8 hardware buffers, whose unused alpha channel is opaque by format; all other content uses the
+        // normal clear-and-blend path.
+        const bool opaqueByFormat = drawable->ahb != nullptr
+            && drawable->format == AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+        if (!opaqueByFormat)
+            return false;
+        return renderable->rootX <= ox && renderable->rootY <= oy
+            && renderable->rootX + window->width >= ox + w
+            && renderable->rootY + window->height >= oy + h;
+    }
+    return false;
+}
+
+void EGLRenderer::setViewport(int x, int y, int width, int height) {
+    if (viewportKnown && viewportX == x && viewportY == y && viewportWidth == width && viewportHeight == height)
+        return;
+    glViewport(x, y, width, height);
+    viewportX = x;
+    viewportY = y;
+    viewportWidth = width;
+    viewportHeight = height;
+    viewportKnown = true;
+}
+
+void EGLRenderer::setScissorEnabled(bool enabled) {
+    if (scissorEnabled == enabled)
+        return;
+    if (enabled)
+        glEnable(GL_SCISSOR_TEST);
+    else
+        glDisable(GL_SCISSOR_TEST);
+    scissorEnabled = enabled;
+}
+
+void EGLRenderer::setBlendEnabled(bool enabled) {
+    if (blendEnabled == enabled)
+        return;
+    if (enabled)
+        glEnable(GL_BLEND);
+    else
+        glDisable(GL_BLEND);
+    blendEnabled = enabled;
 }
 
 // Where the X screen goes on the display: the magnifier, the cursor-follow offset or the fitted view, as tmpXForm2 (and the scissor of a fitted view).
@@ -361,7 +456,7 @@ void EGLRenderer::prepareDisplayTransform() {
             }
             
             XForm::makeTransform(tmpXForm2, viewTransformation.sceneOffsetX, viewTransformation.sceneOffsetY - pointerY, viewTransformation.sceneScaleX, viewTransformation.sceneScaleY, 0.0f);
-            glEnable(GL_SCISSOR_TEST);
+            setScissorEnabled(true);
             glScissor(viewTransformation.viewOffsetX, viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);
             
         } else {
@@ -465,14 +560,18 @@ std::string EGLRenderer::frameGenReason() {
 }
 
 // Frames shown per real frame, from the setting (fg_pacing.hpp): never past what the display can show, at most 4, none below 1.2.
+// Force ignores the cost guard's cap and the display rate, and follows the game's current pace (not the pre-generation baseline) so target mode keeps aiming at its target.
 double EGLRenderer::frameGenRatio(double interval) {
-    return fgpace::ratioFor(interval, xServer->refreshRate, { fgMode.load(), fgMultiplier.load(), fgTarget.load() }, fgForce.load() ? 0.0 : fgGuard.cap.load(), fgRatio > 0, fgRatio > 0 ? fgGuard.reference(interval) : 0, fgForce.load());
+    const bool force = fgForce.load();
+    return fgpace::ratioFor(interval, xServer->refreshRate, { fgMode.load(), fgMultiplier.load(), fgTarget.load() },
+        force ? 0.0 : fgGuard.cap.load(), fgRatio > 0, force ? 0.0 : (fgRatio > 0 ? fgGuard.reference(interval) : 0), force);
 }
 
 // A scene texture on the display, with the cursor over it, through the same filter and colour the windows would have had.
 void EGLRenderer::presentScene(GLuint texture, int sceneWidth, int sceneHeight) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glDisable(GL_SCISSOR_TEST);
+    drawFramebuffer = 0;
+    setScissorEnabled(false);
     applySurfaceViewport();
     glClear(GL_COLOR_BUFFER_BIT);
     prepareDisplayTransform();
@@ -486,9 +585,9 @@ void EGLRenderer::presentScene(GLuint texture, int sceneWidth, int sceneHeight) 
     scene.id = (int) texture;
     XForm::set(tmpXForm1, 0, (float) sceneHeight, (float) sceneWidth, -(float) sceneHeight);
     XForm::multiply(tmpXForm1, tmpXForm1, tmpXForm2);
-    glDisable(GL_BLEND);
+    setBlendEnabled(false);
     renderDrawable(&scene, 6, tmpXForm1, true, false, sceneWidth, sceneHeight);
-    glEnable(GL_BLEND);
+    setBlendEnabled(true);
     if (frameFilter >= 0) {
         int drawn = frameFilter | (static_cast<int>(filterScale * 100.0f + 0.5f) << 8);
         drawnFilter.store(drawn);
@@ -499,7 +598,7 @@ void EGLRenderer::presentScene(GLuint texture, int sceneWidth, int sceneHeight) 
     captureRecording();
     renderControls();
     if (!magnifierEnabled && !fullscreen)
-        glDisable(GL_SCISSOR_TEST);
+        setScissorEnabled(false);
 }
 
 bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
@@ -626,20 +725,29 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
         fgHitches++;
 
     // the scene of this real frame, drawn into the buffer Vulkan reads
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameGen.beginScene());
-    glViewport(0, 0, sceneWidth, sceneHeight);
-    glClear(GL_COLOR_BUFFER_BIT);
+    setScissorEnabled(false);
+    GLint sceneFramebuffer = frameGen.beginScene();
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFramebuffer);
+    drawFramebuffer = sceneFramebuffer;
+    setViewport(0, 0, sceneWidth, sceneHeight);
+    const bool sceneFullCover = firstWindowCoversVisibleArea(true);
+    if (!sceneFullCover)
+        glClear(GL_COLOR_BUFFER_BIT);
     XForm::identity(tmpXForm2);
     drawingScene = true;
     gradeNow = false;
     drawShader = drawableShader;
     drawShader->use();
     glUniform2f(drawShader->getUniformLoc("viewSize"), sceneWidth, sceneHeight);
+    if (sceneFullCover)
+        setBlendEnabled(false);
     renderWindows();
+    if (sceneFullCover)
+        setBlendEnabled(true);
     drawShader->disable();
     drawingScene = false;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    drawFramebuffer = 0;
     const bool pair = frameGen.commitScene();
     fgSceneValid = true;
     viewportNeedsUpdate = true;
@@ -788,9 +896,15 @@ void EGLRenderer::chooseFilter() {
     filterChoice = AutoFilter::choose(testFps.load() > 0 && testPattern.load() >= 10 ? 1.0f : scale, before);
     
     if (filterChoice.kind != before) {
-        const char *name = filterChoice.kind == AutoFilter::Kind::Upscale ? (upscaler.load() == 1 ? "upscale (NIS)" : "upscale (GSR 1)")
-            : filterChoice.kind == AutoFilter::Kind::Sharpen ? "sharpen (RCAS)" : "plain";
-        __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "%s: shown %.2fx", name, scale);
+        const int chosen = resolvedUpscaler();
+        const char *name;
+        if (filterChoice.kind == AutoFilter::Kind::Upscale)
+            name = chosen == 3 ? "plain (upscaler off)" : chosen == 2 ? "upscale (FSR 1)" : chosen == 1 ? "upscale (NIS)" : "upscale (GSR 1)";
+        else if (filterChoice.kind == AutoFilter::Kind::Sharpen)
+            name = chosen != 3 && autoSharpen.load() ? "sharpen (RCAS)" : "plain";
+        else
+            name = "plain";
+        __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "%s%s: shown %.2fx", name, upscaler.load() == 4 ? " [auto]" : "", scale);
     }
 }
     
@@ -931,8 +1045,8 @@ void main() {
         testLocRes = glGetUniformLocation(program, "res");
         testLocCut = glGetUniformLocation(program, "cut");
     }
-    const bool blend = glIsEnabled(GL_BLEND);
-    glDisable(GL_BLEND);
+    const bool blend = blendEnabled;
+    setBlendEnabled(false);
     glUseProgram(testProgram);
     glUniform1f(testLocTime, (float) t);
     glUniform1f(testLocCut, (float) std::floor(t / 7.0));
@@ -940,7 +1054,7 @@ void main() {
     glUniform2f(testLocRes, width, height);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
-    if (blend) glEnable(GL_BLEND);
+    setBlendEnabled(blend);
     drawShader->use();
     // how many scene frames were drawn a second and how long the thread took to submit them (the GPU's part shows in the frame generation line)
     using clock = std::chrono::steady_clock;
@@ -1220,9 +1334,20 @@ void EGLRenderer::init() {
     gradedDrawableShader = nullptr;     // the programs of an earlier context are gone with it
     gradedGsrShader = nullptr;
     gradedNisShader = nullptr;
+    gradedFsrEasuShader = nullptr;
+    gradedFsrRcasShader = nullptr;
     gradedRcasShader = nullptr;
+    fsrFramebuffer = 0;
+    fsrTexture = 0;
+    fsrWidth = fsrHeight = 0;
+    fsrMaxTextureSize = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &fsrMaxTextureSize);
+    viewportKnown = false;
+    scissorEnabled = false;
+    blendEnabled = false;
+    drawFramebuffer = 0;
     
-    // the filters of the automatic choice: sharpening and NVIDIA NIS from OpenGL ES 3.0, GSR 1 from 3.1, each only when its shader links
+    // the filters of the automatic choice: sharpening, NVIDIA NIS and AMD FSR 1 from OpenGL ES 3.0, GSR 1 from 3.1, each only when its shader links
     const char *version = (const char *) glGetString(GL_VERSION);
     int glMajor = 0, glMinor = 0;
     if (!version || sscanf(version, "OpenGL ES %d.%d", &glMajor, &glMinor) != 2)
@@ -1230,6 +1355,8 @@ void EGLRenderer::init() {
     
     gsrShader = nullptr;
     nisShader = nullptr;
+    fsrEasuShader = nullptr;
+    fsrRcasShader = nullptr;
     rcasShader = nullptr;
     
     if (glMajor > 3 || (glMajor == 3 && glMinor >= 1)) {
@@ -1251,10 +1378,22 @@ void EGLRenderer::init() {
             delete nisShader;
             nisShader = nullptr;
         }
+        fsrEasuShader = new FsrEasuShader();
+        if (!fsrEasuShader->isValid()) {
+            delete fsrEasuShader;
+            fsrEasuShader = nullptr;
+        }
+        fsrRcasShader = new FsrRcasShader();
+        if (!fsrRcasShader->isValid()) {
+            delete fsrRcasShader;
+            fsrRcasShader = nullptr;
+        }
     }
     
     contextMajor = glMajor;
-    __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "OpenGL ES %d.%d: upscale %s, NIS %s, sharpen %s", glMajor, glMinor, gsrShader ? "ready" : "not available", nisShader ? "ready" : "not available", rcasShader ? "ready" : "not available");
+    __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "OpenGL ES %d.%d: upscale %s, NIS %s, FSR %s, sharpen %s", glMajor, glMinor,
+        gsrShader ? "ready" : "not available", nisShader ? "ready" : "not available",
+        fsrEasuShader && fsrRcasShader ? "ready" : "not available", rcasShader ? "ready" : "not available");
 }
 
 void EGLRenderer::createEGLSurface(ANativeWindow *window) {
@@ -1278,24 +1417,39 @@ void EGLRenderer::createEGLSurface(ANativeWindow *window) {
     glDisable(GL_DEPTH_TEST);
     glDepthMask(false);
 
+    glDisable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    viewportKnown = false;
+    scissorEnabled = false;
+    blendEnabled = true;
+    drawFramebuffer = 0;
 }
 
 void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], bool isFromWindow, bool swapColors, int width, int height) {
     // the windows through the automatic filter (one pass: the same draw that puts them on the screen); the cursor, and a container set to the nearest filter, stay as they are
     if (isFromWindow && frameFilter < 0)
         frameFilter = 0;
+    const int chosen = resolvedUpscaler();
+    if (isFromWindow && !drawingScene && textureFilter != TextureFilter::Nearest && width > 0 && height > 0
+            && filterChoice.kind == AutoFilter::Kind::Upscale && chosen == 2
+            && fsrEasuShader != nullptr && fsrEasuShader->isValid()
+            && (fsrSharpness.load() >= 0.999f || (fsrRcasShader != nullptr && fsrRcasShader->isValid()))) {
+        if (renderFsr(texture, length, xform, swapColors, width, height))
+            return;
+    }
     Shader *filter = nullptr;
     if (isFromWindow && !drawingScene && textureFilter != TextureFilter::Nearest && width > 0 && height > 0) {
         if (filterChoice.kind == AutoFilter::Kind::Upscale) {
-            if (upscaler.load() == 1 && nisShader != nullptr)
+            if (chosen == 3)
+                filter = nullptr;
+            else if (chosen == 1 && nisShader != nullptr)
                 filter = gradeNow && gradedNisShader && gradedNisShader->isValid() ? static_cast<Shader *>(gradedNisShader) : nisShader;
             else
                 filter = gradeNow && gradedGsrShader && gradedGsrShader->isValid() ? static_cast<Shader *>(gradedGsrShader) : gsrShader;
         }
-        else if (filterChoice.kind == AutoFilter::Kind::Sharpen)
+        else if (filterChoice.kind == AutoFilter::Kind::Sharpen && chosen != 3 && autoSharpen.load())
             filter = gradeNow && gradedRcasShader && gradedRcasShader->isValid() ? static_cast<Shader *>(gradedRcasShader) : rcasShader;
     }
     
@@ -1316,7 +1470,8 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
         glUniform1i(filter->getUniformLoc("swap_colors"), swapColors ? 1 : 0);
         if (filter == gsrShader || filter == gradedGsrShader) {
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
-            glUniform1f(filter->getUniformLoc("edgeSharpness"), filterChoice.edgeSharpness);
+            float edgeSharpness = filterChoice.edgeSharpness * gsrSharpness.load();
+            glUniform1f(filter->getUniformLoc("edgeSharpness"), std::min(std::max(edgeSharpness, 1.0f), 2.0f));
         }
         else if (isNis) {
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
@@ -1357,6 +1512,145 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
     glUniform1i(drawShader->getUniformLoc("swap_colors"), swapColors ? 1 : 0);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+bool EGLRenderer::ensureFsrTarget(int width, int height) {
+    if (fsrFramebuffer != 0 && fsrTexture != 0 && fsrWidth == width && fsrHeight == height)
+        return true;
+    GLint prevTexture = 0;
+    GLint prevFramebuffer = drawFramebuffer;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTexture);
+    if (fsrFramebuffer == 0)
+        glGenFramebuffers(1, &fsrFramebuffer);
+    if (fsrTexture == 0)
+        glGenTextures(1, &fsrTexture);
+    glBindTexture(GL_TEXTURE_2D, fsrTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, fsrFramebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fsrTexture, 0);
+    bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, prevFramebuffer);
+    glBindTexture(GL_TEXTURE_2D, prevTexture);
+    fsrWidth = complete ? width : 0;
+    fsrHeight = complete ? height : 0;
+    return complete;
+}
+
+// Full AMD FidelityFX Super Resolution 1: EASU upscales the window into an offscreen target sized to the pixels it covers on the
+// screen, then RCAS sharpens it to the output. With RCAS fully soft the EASU pass draws straight to the screen instead (one pass).
+bool EGLRenderer::renderFsr(GLTexture *texture, int length, float xform[], bool swapColors, int width, int height) {
+    if (fsrEasuShader == nullptr || !fsrEasuShader->isValid())
+        return false;
+    const bool noRcas = fsrSharpness.load() >= 0.999f;
+    if (!noRcas && (fsrRcasShader == nullptr || !fsrRcasShader->isValid()))
+        return false;
+    if (!viewportKnown) {
+        glGetIntegerv(GL_VIEWPORT, &viewportX);
+        viewportKnown = true;
+    }
+    const int shownW = shownWidth(), shownH = shownHeight();
+    if (viewportWidth <= 0 || viewportHeight <= 0 || shownW <= 0 || shownH <= 0)
+        return false;
+
+    if (noRcas) {
+        Shader *easu = gradeNow && gradedFsrEasuShader != nullptr && gradedFsrEasuShader->isValid()
+            ? static_cast<Shader *>(gradedFsrEasuShader) : static_cast<Shader *>(fsrEasuShader);
+        drawShader->disable();
+        easu->use();
+        if (easu == gradedFsrEasuShader)
+            setGradeUniforms(easu, height);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texture->id);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glUniform1i(easu->getUniformLoc("texture"), 0);
+        glUniform4f(easu->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
+        glUniform2f(easu->getUniformLoc("viewSize"), (float) shownW, (float) shownH);
+        glUniform1fv(easu->getUniformLoc("xform"), length, xform);
+        glUniform1i(easu->getUniformLoc("swap_colors"), swapColors ? 1 : 0);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        easu->disable();
+        frameFilter = 4;
+        drawShader->use();
+        if (gradeNow)
+            setGradeUniforms(drawShader, height);
+        return true;
+    }
+
+    int targetWidth = (int) std::lround(std::abs(xform[0]) * viewportWidth / shownW);
+    int targetHeight = (int) std::lround(std::abs(xform[3]) * viewportHeight / shownH);
+    targetWidth = std::max(1, targetWidth);
+    targetHeight = std::max(1, targetHeight);
+    if (fsrMaxTextureSize <= 0)
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &fsrMaxTextureSize);
+    if (fsrMaxTextureSize > 0) {
+        targetWidth = std::min(targetWidth, (int) fsrMaxTextureSize);
+        targetHeight = std::min(targetHeight, (int) fsrMaxTextureSize);
+    }
+    Shader *finish = gradeNow && gradedFsrRcasShader != nullptr && gradedFsrRcasShader->isValid()
+        ? static_cast<Shader *>(gradedFsrRcasShader) : fsrRcasShader;
+    if (!ensureFsrTarget(targetWidth, targetHeight))
+        return false;
+
+    const int previousX = viewportX, previousY = viewportY;
+    const int previousWidth = viewportWidth, previousHeight = viewportHeight;
+    const bool scissor = scissorEnabled;
+    const bool blend = blendEnabled;
+    const GLint previousFramebuffer = drawFramebuffer;
+
+    // EASU: the window texture to an offscreen target of its on-screen size
+    glBindFramebuffer(GL_FRAMEBUFFER, fsrFramebuffer);
+    drawFramebuffer = (GLint) fsrFramebuffer;
+    setViewport(0, 0, targetWidth, targetHeight);
+    setScissorEnabled(false);
+    setBlendEnabled(false);
+    drawShader->disable();
+    fsrEasuShader->use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture->id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glUniform1i(fsrEasuShader->getUniformLoc("texture"), 0);
+    glUniform4f(fsrEasuShader->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
+    glUniform2f(fsrEasuShader->getUniformLoc("viewSize"), 1.0f, 1.0f);
+    const float flipXform[6] = { 1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f };
+    glUniform1fv(fsrEasuShader->getUniformLoc("xform"), 6, flipXform);
+    glUniform1i(fsrEasuShader->getUniformLoc("swap_colors"), 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    fsrEasuShader->disable();
+
+    glBindFramebuffer(GL_FRAMEBUFFER, previousFramebuffer);
+    drawFramebuffer = previousFramebuffer;
+    setViewport(previousX, previousY, previousWidth, previousHeight);
+    setScissorEnabled(scissor);
+    setBlendEnabled(blend);
+
+    // RCAS: the EASU result to the screen, with the same transform as the window
+    frameFilter = 4;
+    finish->use();
+    if (finish == gradedFsrRcasShader)
+        setGradeUniforms(finish, height);
+    glUniform2f(finish->getUniformLoc("viewSize"), (float) shownW, (float) shownH);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, fsrTexture);
+    glUniform1i(finish->getUniformLoc("texture"), 0);
+    glUniform1fv(finish->getUniformLoc("xform"), length, xform);
+    glUniform1i(finish->getUniformLoc("swap_colors"), swapColors ? 1 : 0);
+    glUniform2f(finish->getUniformLoc("texelSize"), 1.0f / targetWidth, 1.0f / targetHeight);
+    glUniform1f(finish->getUniformLoc("lobeScale"), static_cast<float>(std::exp2(-fsrSharpness.load())));      // 2^(-stops); FSR 1's default is 0.2 stops
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    finish->disable();
+    drawShader->use();
+    if (gradeNow)
+        setGradeUniforms(drawShader, height);
+    return true;
 }
 
 std::unique_ptr<GLTexture> EGLRenderer::allocateTextureDirect(AHardwareBuffer* hardwareBuffer) {
@@ -1496,6 +1790,13 @@ void EGLRenderer::destroyEGLContext() {
         controlsGarbage.clear();
     }
     controlsShader = nullptr;
+    gradedFsrEasuShader = nullptr;
+    fsrFramebuffer = 0;
+    fsrTexture = 0;
+    fsrWidth = fsrHeight = 0;
+    fsrMaxTextureSize = 0;
+    viewportKnown = false;
+    drawFramebuffer = 0;
     if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT)
         eglDestroyContext(display, context);
     context = EGL_NO_CONTEXT;
@@ -1523,11 +1824,18 @@ void EGLRenderer::makeGradedShaders() {
         gradedGsrShader = new GsrShader(true);
     if (nisShader != nullptr)
         gradedNisShader = new NisShader(true);
+    if (fsrEasuShader != nullptr)
+        gradedFsrEasuShader = new FsrEasuShader(true);
+    if (fsrRcasShader != nullptr)
+        gradedFsrRcasShader = new FsrRcasShader(true);
     if (rcasShader != nullptr)
         gradedRcasShader = new RcasShader(true);
-    __android_log_print(ANDROID_LOG_INFO, "ColorGrade", "colour programs: plain %s, upscale %s, NIS %s, sharpen %s",
+    __android_log_print(ANDROID_LOG_INFO, "ColorGrade", "colour programs: plain %s, upscale %s, NIS %s, FSR EASU %s, FSR RCAS %s, sharpen %s",
         gradedDrawableShader->isValid() ? "ok" : "failed", gradedGsrShader ? (gradedGsrShader->isValid() ? "ok" : "failed") : "-",
-        gradedNisShader ? (gradedNisShader->isValid() ? "ok" : "failed") : "-", gradedRcasShader ? (gradedRcasShader->isValid() ? "ok" : "failed") : "-");
+        gradedNisShader ? (gradedNisShader->isValid() ? "ok" : "failed") : "-",
+        gradedFsrEasuShader ? (gradedFsrEasuShader->isValid() ? "ok" : "failed") : "-",
+        gradedFsrRcasShader ? (gradedFsrRcasShader->isValid() ? "ok" : "failed") : "-",
+        gradedRcasShader ? (gradedRcasShader->isValid() ? "ok" : "failed") : "-");
 }
 
 void EGLRenderer::setColorGrade(const float *values) {
@@ -1784,9 +2092,9 @@ void EGLRenderer::renderControls() {
     if (!controlsShader->isValid())
         return;
 
-    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
-    glDisable(GL_SCISSOR_TEST);
-    glEnable(GL_BLEND);
+    const bool scissor = scissorEnabled;
+    setScissorEnabled(false);
+    setBlendEnabled(true);
     glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);       // the bitmap's colours are premultiplied
     controlsShader->use();
     glActiveTexture(GL_TEXTURE0);
@@ -1807,15 +2115,14 @@ void EGLRenderer::renderControls() {
                     thumbAlpha);
             thumbDrawn = true;
         }
-        glViewport(left, surfaceHeight - bottom, right - left, bottom - top);
+        setViewport(left, surfaceHeight - bottom, right - left, bottom - top);
         glBindTexture(GL_TEXTURE_2D, places[i].texture);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     glBindTexture(GL_TEXTURE_2D, 0);
     controlsShader->disable();
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (scissor)
-        glEnable(GL_SCISSOR_TEST);
+    setScissorEnabled(scissor);
     applySurfaceViewport();
 }
 

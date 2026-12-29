@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-or-later
-// From ZeroFG 1.2.2 (https://github.com/hy300leosquizz-ctrl/ZeroFG), modified for Orion Emu (Vulkan 1.1 support, see NOTICE.md).
+// From ZeroFG 1.3.0 (https://github.com/ZeroFGLabs/ZeroFG), modified for Orion Emu (Vulkan 1.1 support, see NOTICE.md).
 // The HUD layer: see hud_layer.h. Three compute passes around the engine, in the host's command buffer:
 //
 //   occupancy  which 16 x 16 tiles hold a HUD, from one plane sample in every 4 x 4 block    shaders/hud/hud_occupancy.comp

@@ -92,12 +92,12 @@ Orion Emu is free software under the **GNU General Public License, version 3**. 
 
 **Components and adaptations from:**
 
-- **Apps and frontends:** [DroidDeck](https://github.com/Droid-Deck/DroidDeck), [GameNative](https://github.com/utkarshdalal/GameNative), Madeira Dock, [BCD](https://github.com/thebcd69/bcd-games), [ZeroFG](https://github.com/hy300leosquizz-ctrl/ZeroFG) (the base of Orion FG)
+- **Apps and frontends:** [DroidDeck](https://github.com/Droid-Deck/DroidDeck), [GameNative](https://github.com/utkarshdalal/GameNative), Madeira Dock, [BCD](https://github.com/thebcd69/bcd-games), [ZeroFG](https://github.com/ZeroFGLabs/ZeroFG) (the base of Orion FG)
 - **Drivers:** [Banners-Turnip](https://github.com/The412Banner/Banners-Turnip), [Mesa](https://www.mesa3d.org), PanVK builds by zenithblue-oss, faux123 and FristOneRR, Adreno driver builds by The412Banner, StevenMXZ, whitebelyash, WinNative and Weab-chan
 - **Emulation:** [FEX-Emu](https://github.com/FEX-Emu/FEX), [Box64](https://github.com/ptitSeb/box64)
 - **Graphics translation:** [DXVK](https://github.com/doitsujin/dxvk), [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton), [D8VK](https://github.com/AlpyneDreams/d8vk), [CNC DDraw](https://github.com/FunkyFr3sh/cnc-ddraw), DXMali
 - **Vulkan wrappers:** Pipetto-crypto's Mesa wrapper and [leegao's bionic-vulkan-wrapper](https://github.com/leegao/bionic-vulkan-wrapper); the wrappers of GameNative and FristOneRR are downloaded from their own releases when a game uses one
 - **Wine and Proton:** [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton), with component lists published by The412Banner, nicholasx417 (WinNative) and StevenMXZ
 - **Stores:** [JavaSteam](https://github.com/Longi94/JavaSteam) for Steam, BCD's work and its Porthole authors for cloud saves, GameNative and heroic-gogdl notes for GOG and Epic
-- **Upscaling and frame generation:** Snapdragon GSR, NVIDIA Image Scaling, AMD FSR, [ZeroFG](https://github.com/hy300leosquizz-ctrl/ZeroFG)
+- **Upscaling and frame generation:** Snapdragon GSR, NVIDIA Image Scaling, AMD FSR 1 (EASU + RCAS), [ZeroFG](https://github.com/ZeroFGLabs/ZeroFG)
 - **Sound, codes and type:** PulseAudio, Oboe, SONiVOX EAS wavetable, ZXing, SpongyCastle, the Inter typeface, nGlide

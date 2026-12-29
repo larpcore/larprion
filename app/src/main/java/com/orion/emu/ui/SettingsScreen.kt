@@ -281,7 +281,7 @@ private val CREDITS = listOf(
     "Adreno driver downloads" to "Published by The412Banner, StevenMXZ, whitebelyash, WinNative, Weab-chan and faux123",
     "nGlide" to "3dfx Glide for older games · freeware by Zeus Software",
     "Orion FG, built on ZeroFG" to "Frame generation: the frames between the game's own · ZeroFG by hy300leosquizz and contributors · Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0; changed for Orion (Orion FG: half-precision shaders, cost tiers and pacing for Mali and Adreno)",
-    "Snapdragon GSR, NVIDIA NIS and AMD FSR" to "Screen upscaling and sharpening · BSD-3-Clause and MIT",
+    "Snapdragon GSR, NVIDIA NIS and AMD FSR 1" to "Screen upscaling and sharpening · BSD-3-Clause and MIT",
     "PulseAudio and Oboe" to "Sound · LGPL-2.1 or later and Apache-2.0",
     "SONiVOX EAS wavetable" to "MIDI instruments, © 1993 Sonic Network, Inc. · CC BY 3.0",
     "OpenXR SDK and Vulkan validation layer" to "The Khronos Group · Apache-2.0",

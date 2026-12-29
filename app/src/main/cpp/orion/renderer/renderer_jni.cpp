@@ -508,13 +508,17 @@ Java_com_orion_emu_widget_XServerView_nativeSetMagnifierZoom(JNIEnv *env, jobjec
     renderer.requestRenderer();
 }
 
-// The upscaler for windows shown larger than they are: 0 Snapdragon GSR 1, 1 NVIDIA NIS; NIS sharpness 0..1. Safe from any thread.
+// The upscaler for windows shown larger than they are: 0 Snapdragon GSR 1, 1 NVIDIA NIS, 2 AMD FSR 1, 3 off, 4 auto; NIS sharpness 0..1, FSR RCAS sharpness in stops 0..1 (1 = no RCAS),
+// GSR edge sharpness scale 0.5..1.5, and whether to sharpen near 1x. Safe from any thread.
 extern "C" JNIEXPORT void JNICALL
-Java_com_orion_emu_widget_XServerView_nativeSetUpscaler(JNIEnv *env, jobject thiz, jint upscaler, jfloat sharpness) {
+Java_com_orion_emu_widget_XServerView_nativeSetUpscaler(JNIEnv *env, jobject thiz, jint upscaler, jfloat nisSharpness, jfloat fsrSharpness, jfloat gsrSharpness, jboolean autoSharpen) {
     (void) env;
     (void) thiz;
-    renderer.upscaler = upscaler == 1 ? 1 : 0;
-    renderer.nisSharpness = std::min(std::max(sharpness, 0.0f), 1.0f);
+    renderer.upscaler = upscaler == 1 ? 1 : upscaler == 2 ? 2 : upscaler == 3 ? 3 : upscaler == 4 ? 4 : 0;
+    renderer.nisSharpness = std::min(std::max(nisSharpness, 0.0f), 1.0f);
+    renderer.fsrSharpness = std::min(std::max(fsrSharpness, 0.0f), 1.0f);
+    renderer.gsrSharpness = std::min(std::max(gsrSharpness, 0.5f), 1.5f);
+    renderer.autoSharpen = autoSharpen != 0;
     renderer.requestRenderer();
 }
 

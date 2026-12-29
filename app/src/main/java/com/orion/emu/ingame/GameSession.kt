@@ -94,10 +94,16 @@ interface GameSession {
     var colorPreset: String
     var colorStrength: Int
 
-    /** Upscaler for games shown larger than they render: 0 Snapdragon GSR 1, 1 NVIDIA NIS. Live, and remembered with the game. */
+    /** Upscaler for games shown larger than they render: 0 Snapdragon GSR 1, 1 NVIDIA NIS, 2 AMD FSR 1, 3 off, 4 auto. Live, and remembered with the game. */
     var upscaler: Int
     /** NVIDIA NIS sharpness, in percent. Live, and remembered with the game. */
     var nisSharpness: Int
+    /** AMD FSR 1 RCAS sharpness, in hundredths of a stop (0 maximum, 20 FSR default, 100 mildest). Live, and remembered with the game. */
+    var fsrSharpness: Int
+    /** Snapdragon GSR 1 edge sharpness scale, in percent (100 follows the scale). Live, and remembered with the game. */
+    var gsrSharpness: Int
+    /** Whether windows shown at almost their own size get the light FSR 1 RCAS sharpening. Live, and remembered with the game. */
+    var autoSharpen: Boolean
 
     /** The most frames a second the game may show, 0 for no limit. Live, and remembered with the game. */
     var fpsLimit: Int

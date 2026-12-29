@@ -298,6 +298,247 @@ class GsrShader : public Shader {
         GsrShader(bool graded = false);
 };
 
+// The edge-adaptive spatial upscaler of AMD FidelityFX Super Resolution 1 (EASU), the first pass of full FSR 1: 1x to 4x spatial scaling from the
+// rendered picture to the screen size. (Copyright (c) 2021 Advanced Micro Devices, Inc., MIT, https://github.com/GPUOpen-Effects/FidelityFX-FSR.)
+// Ported from ffx_fsr1.h's FsrEasuF to a GLSL ES 3.0 fragment shader: each output pixel is drawn into an offscreen target of the window's
+// on-screen size, then FsrRcasShader sharpens it in a second pass (or straight to the screen when RCAS is off). Uses 12 texel fetch taps, no gather, so it runs on OpenGL ES 3.0.
+class FsrEasuShader : public Shader {
+    private:
+        static constexpr const char *fsr_easu_vert = R"GLSL(#version 300 es
+            precision highp float;
+            uniform float xform[6];
+            uniform vec2 viewSize;
+            in vec2 position;
+            out highp vec2 vUV;
+
+            vec2 applyXForm(vec2 p, float xform[6]) {
+                return vec2(xform[0] * p.x + xform[2] * p.y + xform[4], xform[1] * p.x + xform[3] * p.y + xform[5]);
+            }
+
+            void main() {
+                vUV = position;
+                vec2 transformedPos = applyXForm(position, xform);
+                gl_Position = vec4(2.0 * transformedPos.x / viewSize.x - 1.0, 1.0 - 2.0 * transformedPos.y / viewSize.y, 0.0, 1.0);
+            }
+        )GLSL";
+
+        static constexpr const char *fsr_easu_frag = R"GLSL(#version 300 es
+            precision highp float;
+            precision highp int;
+
+            uniform highp vec4 ViewportInfo;      // 1/w, 1/h, w, h of the window texture
+            uniform highp sampler2D ps0;
+            uniform int swap_colors;
+            in highp vec2 vUV;
+            out vec4 fragColor;
+
+            vec3 tapAt(ivec2 c, ivec2 hi) {
+                return texelFetch(ps0, clamp(c, ivec2(0), hi), 0).rgb;
+            }
+
+            float luma(vec3 c) {
+                return c.b * 0.5 + (c.r * 0.5 + c.g);
+            }
+
+            void easuTap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 c) {
+                vec2 v;
+                v.x = off.x * dir.x + off.y * dir.y;
+                v.y = off.x * (-dir.y) + off.y * dir.x;
+                v *= len;
+                float d2 = v.x * v.x + v.y * v.y;
+                d2 = min(d2, clp);
+                float wB = (2.0 / 5.0) * d2 - 1.0;
+                float wA = lob * d2 - 1.0;
+                wB *= wB;
+                wA *= wA;
+                wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
+                float w = wB * wA;
+                aC += c * w;
+                aW += w;
+            }
+
+            void easuSet(inout vec2 dir, inout float len, vec2 pp, bool biS, bool biT, bool biU, bool biV,
+                         float lA, float lB, float lC, float lD, float lE) {
+                float w = 0.0;
+                if (biS) w = (1.0 - pp.x) * (1.0 - pp.y);
+                if (biT) w = pp.x * (1.0 - pp.y);
+                if (biU) w = (1.0 - pp.x) * pp.y;
+                if (biV) w = pp.x * pp.y;
+
+                float dc = lD - lC;
+                float cb = lC - lB;
+                float lenX = max(abs(dc), abs(cb));
+                lenX = lenX > 0.0 ? 1.0 / lenX : 0.0;
+                float dirX = lD - lB;
+                dir.x += dirX * w;
+                lenX = clamp(abs(dirX) * lenX, 0.0, 1.0);
+                lenX *= lenX;
+                len += lenX * w;
+
+                float ec = lE - lC;
+                float ca = lC - lA;
+                float lenY = max(abs(ec), abs(ca));
+                lenY = lenY > 0.0 ? 1.0 / lenY : 0.0;
+                float dirY = lE - lA;
+                dir.y += dirY * w;
+                lenY = clamp(abs(dirY) * lenY, 0.0, 1.0);
+                lenY *= lenY;
+                len += lenY * w;
+            }
+
+            void main() {
+                ivec2 size = ivec2(ViewportInfo.zw + 0.5);
+                ivec2 hi = size - 1;
+                highp vec2 pp = vUV * ViewportInfo.zw - 0.5;
+                highp vec2 fp = floor(pp);
+                pp -= fp;
+                ivec2 p = ivec2(fp);
+
+                vec3 b = tapAt(p + ivec2( 0, -1), hi);
+                vec3 c = tapAt(p + ivec2( 1, -1), hi);
+                vec3 e = tapAt(p + ivec2(-1,  0), hi);
+                vec3 f = tapAt(p + ivec2( 0,  0), hi);
+                vec3 g = tapAt(p + ivec2( 1,  0), hi);
+                vec3 h = tapAt(p + ivec2( 2,  0), hi);
+                vec3 i = tapAt(p + ivec2(-1,  1), hi);
+                vec3 j = tapAt(p + ivec2( 0,  1), hi);
+                vec3 k = tapAt(p + ivec2( 1,  1), hi);
+                vec3 l = tapAt(p + ivec2( 2,  1), hi);
+                vec3 n = tapAt(p + ivec2( 0,  2), hi);
+                vec3 o = tapAt(p + ivec2( 1,  2), hi);
+
+                float bL = luma(b), cL = luma(c), eL = luma(e), fL = luma(f), gL = luma(g), hL = luma(h);
+                float iL = luma(i), jL = luma(j), kL = luma(k), lL = luma(l), nL = luma(n), oL = luma(o);
+
+                vec2 dir = vec2(0.0);
+                float len = 0.0;
+                easuSet(dir, len, pp, true,  false, false, false, bL, eL, fL, gL, jL);
+                easuSet(dir, len, pp, false, true,  false, false, cL, fL, gL, hL, kL);
+                easuSet(dir, len, pp, false, false, true,  false, fL, iL, jL, kL, nL);
+                easuSet(dir, len, pp, false, false, false, true,  gL, jL, kL, lL, oL);
+
+                vec2 dir2 = dir * dir;
+                float dirR = dir2.x + dir2.y;
+                bool zro = dirR < (1.0 / 32768.0);
+                dirR = zro ? 1.0 : inversesqrt(dirR);
+                dir.x = zro ? 1.0 : dir.x;
+                dir *= dirR;
+
+                len *= 0.5;
+                len *= len;
+                float stretch = (dir.x * dir.x + dir.y * dir.y) / max(abs(dir.x), abs(dir.y));
+                vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+                float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+                float clp = 1.0 / lob;
+
+                vec3 min4 = min(min(min(f, g), j), k);
+                vec3 max4 = max(max(max(f, g), j), k);
+                vec3 aC = vec3(0.0);
+                float aW = 0.0;
+                easuTap(aC, aW, vec2( 0.0, -1.0) - pp, dir, len2, lob, clp, b);
+                easuTap(aC, aW, vec2( 1.0, -1.0) - pp, dir, len2, lob, clp, c);
+                easuTap(aC, aW, vec2(-1.0,  1.0) - pp, dir, len2, lob, clp, i);
+                easuTap(aC, aW, vec2( 0.0,  1.0) - pp, dir, len2, lob, clp, j);
+                easuTap(aC, aW, vec2( 0.0,  0.0) - pp, dir, len2, lob, clp, f);
+                easuTap(aC, aW, vec2(-1.0,  0.0) - pp, dir, len2, lob, clp, e);
+                easuTap(aC, aW, vec2( 1.0,  1.0) - pp, dir, len2, lob, clp, k);
+                easuTap(aC, aW, vec2( 2.0,  1.0) - pp, dir, len2, lob, clp, l);
+                easuTap(aC, aW, vec2( 2.0,  0.0) - pp, dir, len2, lob, clp, h);
+                easuTap(aC, aW, vec2( 1.0,  0.0) - pp, dir, len2, lob, clp, g);
+                easuTap(aC, aW, vec2( 1.0,  2.0) - pp, dir, len2, lob, clp, o);
+                easuTap(aC, aW, vec2( 0.0,  2.0) - pp, dir, len2, lob, clp, n);
+
+                vec3 pix = min(max4, max(min4, aC / aW));
+                vec4 result = vec4(pix, 1.0);
+                if (swap_colors == 1)
+                    result.rgba = result.bgra;
+#ifdef GRADED
+                result.rgb = grade(result.rgb, vUV);
+#endif
+                fragColor = result;
+            }
+        )GLSL";
+
+    public:
+        FsrEasuShader(bool graded = false);
+};
+
+// The sharpening pass of full AMD FidelityFX Super Resolution 1: RCAS (Robust Contrast Adaptive Sharpening) as FsrRcasF in ffx_fsr1.h
+// (Copyright (c) 2021 Advanced Micro Devices, Inc., MIT), applied to the EASU result. The lobe is one scalar across the three channels,
+// limited to FSR's 0.1875 and scaled by 2^(-sharpness stops), as the reference shader does. OpenGL ES 3.0.
+class FsrRcasShader : public Shader {
+    private:
+        static constexpr const char *fsr_rcas_vert = R"GLSL(#version 300 es
+            precision highp float;
+            uniform float xform[6];
+            uniform vec2 viewSize;
+            in vec2 position;
+            out vec2 vUV;
+
+            vec2 applyXForm(vec2 p, float xform[6]) {
+                return vec2(xform[0] * p.x + xform[2] * p.y + xform[4], xform[1] * p.x + xform[3] * p.y + xform[5]);
+            }
+
+            void main() {
+                vUV = position;
+                vec2 transformedPos = applyXForm(position, xform);
+                gl_Position = vec4(2.0 * transformedPos.x / viewSize.x - 1.0, 1.0 - 2.0 * transformedPos.y / viewSize.y, 0.0, 1.0);
+            }
+        )GLSL";
+
+        static constexpr const char *fsr_rcas_frag = R"GLSL(#version 300 es
+            precision highp float;
+
+            uniform highp sampler2D ps0;
+            uniform highp vec2 texelSize;
+            uniform float lobeScale;              // 2^(-sharpness stops); FSR 1's default is 0.2 stops
+            uniform int swap_colors;
+            in highp vec2 vUV;
+            out vec4 fragColor;
+
+            void main() {
+                vec3 b = texture(ps0, vUV + vec2(0.0, -texelSize.y)).rgb;
+                vec3 d = texture(ps0, vUV + vec2(-texelSize.x, 0.0)).rgb;
+                vec3 e = texture(ps0, vUV).rgb;
+                vec3 f = texture(ps0, vUV + vec2(texelSize.x, 0.0)).rgb;
+                vec3 h = texture(ps0, vUV + vec2(0.0, texelSize.y)).rgb;
+
+                vec3 mn4 = min(min(b, d), min(f, h));
+                vec3 mx4 = max(max(b, d), max(f, h));
+                vec3 hitMin = min(mn4, e) / (4.0 * max(mx4, vec3(0.0001)));
+                vec3 hitMax = (vec3(1.0) - max(mx4, e)) / max(4.0 * (vec3(1.0) - mn4), vec3(0.0001));
+                vec3 lobeC = min(hitMin, hitMax);     // magnitude of the negative lobe each channel asks for
+                float lobe = -min(0.1875, min(min(lobeC.r, lobeC.g), lobeC.b)) * lobeScale;
+#ifdef FSR_RCAS_DENOISE
+                float bL = b.b * 0.5 + (b.r * 0.5 + b.g);
+                float dL = d.b * 0.5 + (d.r * 0.5 + d.g);
+                float eL = e.b * 0.5 + (e.r * 0.5 + e.g);
+                float fL = f.b * 0.5 + (f.r * 0.5 + f.g);
+                float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
+                float nz = 0.25 * bL + 0.25 * dL + 0.25 * fL + 0.25 * hL - eL;
+                float mxL = max(max(max(bL, dL), max(fL, hL)), eL);
+                float mnL = min(min(min(bL, dL), min(fL, hL)), eL);
+                nz = clamp(abs(nz) / max(mxL - mnL, 0.0001), 0.0, 1.0);
+                nz = -0.5 * nz + 1.0;
+                lobe *= nz;
+#endif
+                vec3 color = clamp((e + lobe * (b + d + f + h)) / (1.0 + 4.0 * lobe), 0.0, 1.0);
+
+                vec4 result = vec4(color, 1.0);
+                if (swap_colors == 1)
+                    result.rgba = result.bgra;
+#ifdef GRADED
+                result.rgb = grade(result.rgb, vUV);
+#endif
+
+                fragColor = result;
+            }
+        )GLSL";
+
+    public:
+        FsrRcasShader(bool graded = false);
+};
+
 // The sharp upscaler for the picture that is shown larger than it is: NVIDIA Image Scaling 1.0.3, SDR port (Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES, MIT,
 // https://github.com/NVIDIAGameWorks/NVIDIAImageScaling), as a single fragment pass over the window texture. The 128 filter phases are read from a 256 x 1 RGBA32F
 // texture (nis_coeff.hpp), so the program stays well inside the fragment uniform limits of OpenGL ES 3.0. Needs OpenGL ES 3.0.
@@ -333,7 +574,11 @@ class NisShader : public Shader {
             in highp vec2 vUV;
             out vec4 fragColor;
 
-            float patch[6][6];
+            float samples[36];
+
+            float grid(int i, int j) {
+                return samples[i * 6 + j];
+            }
 
             float tap(int k, int i) {
                 vec4 v = texelFetch(coeffTex, ivec2(k * 2 + i / 4, 0), 0);
@@ -355,9 +600,9 @@ class NisShader : public Shader {
             }
 
             vec4 edgeAt(int i, int j) {
-                float a = patch[i - 1][j - 1], b = patch[i - 1][j], c = patch[i - 1][j + 1];
-                float d = patch[i][j - 1], e = patch[i][j + 1];
-                float g = patch[i + 1][j - 1], h = patch[i + 1][j], k = patch[i + 1][j + 1];
+                float a = grid(i - 1, j - 1), b = grid(i - 1, j), c = grid(i - 1, j + 1);
+                float d = grid(i, j - 1), e = grid(i, j + 1);
+                float g = grid(i + 1, j - 1), h = grid(i + 1, j), k = grid(i + 1, j + 1);
                 vec4 grad = abs(vec4(a + b + c - g - h - k, a + d + g - c - e - k, d + a + b - h - k - e, d + g + h - b - c - e));
                 vec2 hi = max(grad.xz, grad.yw);
                 vec2 lo = min(grad.xz, grad.yw);
@@ -405,9 +650,9 @@ class NisShader : public Shader {
                 int signX = t >= 0.0 ? 1 : -1;
                 float temp[7];
                 for (int i = 1; i <= 4; i++) {
-                    temp[2 * i - 2] = mix(patch[row + i * sy][i], patch[row + (i - signX) * sy][i + signX], abs(t));
+                    temp[2 * i - 2] = mix(grid(row + i * sy, i), grid(row + (i - signX) * sy, i + signX), abs(t));
                     if (i < 4)
-                        temp[2 * i - 1] = mix(patch[row + (i + 1) * sy][i], patch[row + i * sy][i + 1], 0.5 + t);
+                        temp[2 * i - 1] = mix(grid(row + (i + 1) * sy, i), grid(row + i * sy, i + 1), 0.5 + t);
                 }
                 float u = fx + fyr;
                 float taps[6];
@@ -429,7 +674,7 @@ class NisShader : public Shader {
                     for (int j = 0; j < 6; j++) {
                         highp vec2 q = (floor(pos) + vec2(float(j), float(i)) - 1.5) * ViewportInfo.xy;
                         float y = dot(sampleAt(q), luma);
-                        patch[i][j] = y;
+                        samples[i * 6 + j] = y;
                         base += y * tap(kx, j) * tap(ky, i);
                     }
                 }
@@ -438,12 +683,12 @@ class NisShader : public Shader {
                 float taps[6];
                 if (w.x > 0.0) {
                     for (int i = 0; i < 6; i++)
-                        taps[i] = mix(patch[i][2], patch[i][3], f.x);
+                        taps[i] = mix(grid(i, 2), grid(i, 3), f.x);
                     result += w.x * poly(taps, f.y);
                 }
                 if (w.y > 0.0) {
                     for (int i = 0; i < 6; i++)
-                        taps[i] = mix(patch[2][i], patch[3][i], f.y);
+                        taps[i] = mix(grid(2, i), grid(3, i), f.y);
                     result += w.y * poly(taps, f.x);
                 }
                 if (w.z > 0.0)

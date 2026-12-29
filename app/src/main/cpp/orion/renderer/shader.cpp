@@ -94,6 +94,29 @@ GsrShader::GsrShader(bool graded) : Shader(gsr_vert, withGrade(gsr_frag, graded)
         locateGrade();
 }
 
+FsrEasuShader::FsrEasuShader(bool graded) : Shader(fsr_easu_vert, withGrade(fsr_easu_frag, graded).c_str()) {
+    attributeLocations["position"] = glGetAttribLocation(programId, "position");
+    uniformLocations["texture"] = glGetUniformLocation(programId, "ps0");
+    uniformLocations["ViewportInfo"] = glGetUniformLocation(programId, "ViewportInfo");
+    uniformLocations["xform"] = glGetUniformLocation(programId, "xform");
+    uniformLocations["viewSize"] = glGetUniformLocation(programId, "viewSize");
+    uniformLocations["swap_colors"] = glGetUniformLocation(programId, "swap_colors");
+    if (graded)
+        locateGrade();
+}
+
+FsrRcasShader::FsrRcasShader(bool graded) : Shader(fsr_rcas_vert, withGrade(fsr_rcas_frag, graded).c_str()) {
+    attributeLocations["position"] = glGetAttribLocation(programId, "position");
+    uniformLocations["viewSize"] = glGetUniformLocation(programId, "viewSize");
+    uniformLocations["texture"] = glGetUniformLocation(programId, "ps0");
+    uniformLocations["xform"] = glGetUniformLocation(programId, "xform");
+    uniformLocations["swap_colors"] = glGetUniformLocation(programId, "swap_colors");
+    uniformLocations["texelSize"] = glGetUniformLocation(programId, "texelSize");
+    uniformLocations["lobeScale"] = glGetUniformLocation(programId, "lobeScale");
+    if (graded)
+        locateGrade();
+}
+
 NisShader::NisShader(bool graded) : Shader(nis_vert, withGrade(nis_frag, graded).c_str()) {
     attributeLocations["position"] = glGetAttribLocation(programId, "position");
     uniformLocations["viewSize"] = glGetUniformLocation(programId, "viewSize");

@@ -3,8 +3,8 @@
 // How the compositor puts the windows on the screen, with nothing for the player to set: it follows from how large they are shown, and from nothing else. No Android or GL here, so
 // that the rule can be tested anywhere.
 //
-//   shown larger than it is (more than 1.05x)   Upscale: Snapdragon GSR 1, its edge sharpness growing smoothly with the scale
-//   shown about as large as it is (0.95..1.05)  Sharpen: a light FSR 1 RCAS
+//   shown larger than it is (more than 1.05x)   Upscale: the chosen upscaler (Snapdragon GSR 1, NVIDIA NIS, AMD FSR 1, or plain when Off)
+//   shown about as large as it is (0.95..1.05)  Sharpen: a light FSR 1 RCAS (unless Off or auto sharpen is off)
 //   shown smaller                               Linear: the plain filter
 //   (a mode already chosen is kept 0.03 past its line)
 

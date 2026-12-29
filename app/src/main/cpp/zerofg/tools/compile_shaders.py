@@ -20,17 +20,19 @@ RC7 = ("half quarter flist soft stats hud hudrule hudgs gain cost seed jump raw 
        "tfit tguide out").split()
 
 # (directory, source file, output name, symbol, defines)
+# 1.3 Clean S.C.O.U.T.: upstream CMake enables ZEROFG_DF_CLIST_COUNT by default, packing each tile's doubt counts per 8 x 8 quadrant.
+DF_CLIST = ["ZFG_DF_CLIST_COUNT=1"]
 JOBS = [("rc3", "crop.comp", "rc3_crop", "zerofg_rc3_crop_spv", [])]
 for d in "down up patch_sg patch_wg patch_q dense clist cut cam halo".split():
-    JOBS.append(("df", "df_%s.comp" % d, "df_" + d, "zerofg_df_%s_spv" % d, []))
+    JOBS.append(("df", "df_%s.comp" % d, "df_" + d, "zerofg_df_%s_spv" % d, DF_CLIST))
 JOBS += [
-    ("df", "df_final.comp", "df_final", "zerofg_df_final_spv", ["ZFG_DF_IMAGE_OUT=1"]),
-    ("df", "df_final.comp", "df_final_phase", "zerofg_df_final_phase_spv", ["ZFG_DF_IMAGE_OUT=1", "ZFG_PHASE=1"]),
+    ("df", "df_final.comp", "df_final", "zerofg_df_final_spv", ["ZFG_DF_IMAGE_OUT=1"] + DF_CLIST),
+    ("df", "df_final.comp", "df_final_phase", "zerofg_df_final_phase_spv", ["ZFG_DF_IMAGE_OUT=1", "ZFG_PHASE=1"] + DF_CLIST),
     ("df", "df_clean_t.comp", "df_clean_t", "zerofg_df_clean_t_spv", ["ZFG_DF_IMAGE_OUT=1"]),
     ("df", "df_patch_q.comp", "df_patch_q8", "zerofg_df_patch_q8_spv", ["ZFG_DF_LANES=8"]),
     # Orion: the half-precision forms of the final pass (shaderFloat16 on the device; chosen by the engine, float forms stay as the fallback)
-    ("df", "df_final.comp", "df_final_h", "zerofg_df_final_h_spv", ["ZFG_DF_IMAGE_OUT=1", "ZFG_F16=1"]),
-    ("df", "df_final.comp", "df_final_phase_h", "zerofg_df_final_phase_h_spv", ["ZFG_DF_IMAGE_OUT=1", "ZFG_PHASE=1", "ZFG_F16=1"]),
+    ("df", "df_final.comp", "df_final_h", "zerofg_df_final_h_spv", ["ZFG_DF_IMAGE_OUT=1", "ZFG_F16=1"] + DF_CLIST),
+    ("df", "df_final.comp", "df_final_phase_h", "zerofg_df_final_phase_h_spv", ["ZFG_DF_IMAGE_OUT=1", "ZFG_PHASE=1", "ZFG_F16=1"] + DF_CLIST),
     # Orion: the cheapest tier (DfOption kDfFast): a lite final pass without the cleanup, and the camera search over a smaller reach
     ("df", "df_final_lite.comp", "df_final_lite", "zerofg_df_final_lite_spv", ["ZFG_DF_IMAGE_OUT=1"]),
     ("df", "df_cam.comp", "df_cam_fast", "zerofg_df_cam_fast_spv", ["DF_CAM_R=8"]),
