@@ -1270,6 +1270,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
+                // the video must be finished before the renderer is destroyed and the process restarts
+                if (gameRecorder != null) gameRecorder.awaitStopped(8000);
                 savePlaytimeData(); // Save on destroy
                 handler.removeCallbacks(savePlaytimeRunnable);
                 if (midiHandler != null) midiHandler.stop();
@@ -1871,6 +1873,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (recorder.isRecording()) {
             recorder.stop(() -> layer.notice("Recording", "Saved to Movies/Orion"));
             if (recordingBadge != null) recordingBadge.refresh();
+        } else if (recorder.isStopping()) {
+            layer.notice("Recording", "Still saving the last recording");
         } else {
             final RecordingSettings settings = RecordingSettings.load(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this));
             // starting waits for the render thread: not on the UI thread

@@ -68,6 +68,8 @@ public class GameRecorder {
     private InputStream audioIn;
     private Thread drainThread, audioThread;
     private volatile boolean recording, starting, audioRunning, overlayOn;
+    private volatile boolean stopping;          // the last recording is still being saved
+    private volatile Thread stopThread;
     private volatile boolean hasAudio;
     private volatile String audioError = "";
     private long baseUs;
@@ -103,6 +105,23 @@ public class GameRecorder {
 
     public boolean isRecording() {
         return recording || starting;
+    }
+
+    /** Whether the last recording is still being saved; a new one cannot start until it is. */
+    public boolean isStopping() {
+        return stopping;
+    }
+
+    /** Waits, at most [timeoutMs], for a stopped recording to be saved. */
+    public void awaitStopped(long timeoutMs) {
+        Thread thread = stopThread;
+        if (thread == null)
+            return;
+        try {
+            thread.join(timeoutMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Whether the recording being made has sound. */
@@ -149,6 +168,8 @@ public class GameRecorder {
     public synchronized boolean start(RecordingSettings settings) {
         if (isRecording())
             return true;
+        if (stopping)
+            return false;
         int viewWidth = view.getWidth(), viewHeight = view.getHeight();
         if (viewWidth <= 0 || viewHeight <= 0)
             return false;
@@ -274,10 +295,11 @@ public class GameRecorder {
             return;
         if (paused)
             setPaused(false);
+        stopping = true;                            // set before recording is cleared, so no start() slips in between
         recording = false;
         overlayOn = false;
         main.removeCallbacks(hudTick);
-        new Thread(() -> {
+        stopThread = new Thread(() -> {
             try {
                 view.nativeSetRecordingOverlay(null, 0, 0, 0, 0);
             } catch (Throwable ignored) {
@@ -300,9 +322,11 @@ public class GameRecorder {
             } catch (InterruptedException ignored) {
             }
             cleanup(false);
+            stopping = false;
             if (done != null)
                 done.run();
-        }, "GameRecorder-stop").start();
+        }, "GameRecorder-stop");
+        stopThread.start();
     }
 
     // ---- the performance display, drawn into the video

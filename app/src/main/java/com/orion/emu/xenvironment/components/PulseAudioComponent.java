@@ -92,12 +92,13 @@ public class PulseAudioComponent extends EnvironmentComponent implements com.ori
     /** One recording of the game's sound: a thread reading the monitor, and the buffer it fills. */
     private static final class TapSession {
         final long handle;
-        final RingInput ring = new RingInput();
+        final RingInput ring;
         volatile boolean stopped;
         Thread thread;
 
-        TapSession(long handle) {
+        TapSession(long handle, RingInput ring) {
             this.handle = handle;
+            this.ring = ring;
         }
     }
 
@@ -213,7 +214,12 @@ public class PulseAudioComponent extends EnvironmentComponent implements com.ori
             Log.w(TAG, lastTapError);
             return null;
         }
-        final TapSession session = new TapSession(handle);
+        final TapSession session = new TapSession(handle, new RingInput());
+        startReader(session);
+        return session.ring;
+    }
+
+    private void startReader(TapSession session) {
         session.thread = new Thread(() -> {
             byte[] chunk = new byte[4096];
             while (!session.stopped) {
@@ -228,7 +234,26 @@ public class PulseAudioComponent extends EnvironmentComponent implements com.ori
         session.thread.setDaemon(true);
         session.thread.start();
         tapSession = session;
-        return session.ring;
+    }
+
+    /** After the sink was rebuilt: moves a running recording to the new sink's monitor, filling the same buffer. */
+    private synchronized void retargetRecordingTap() {
+        TapSession old = tapSession;
+        if (old == null) return;
+        String monitor = findMonitorSource();
+        long handle = nativeOpenTap(pulseDir().getAbsolutePath(), pulseServer(), monitor);
+        if (handle == 0) {
+            Log.w(TAG, "cannot move the recording to " + monitor + ": " + nativeLastError());
+            return;
+        }
+        old.stopped = true;
+        nativeCloseTap(old.handle);         // wakes the old reader, which may be waiting on a silent monitor
+        try {
+            old.thread.join(400);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        startReader(new TapSession(handle, old.ring));
     }
 
     public synchronized void stopRecordingTap() {
@@ -346,6 +371,8 @@ public class PulseAudioComponent extends EnvironmentComponent implements com.ori
                 Log.w(TAG, "recreateSinkForRouteChange failed", t);
             }
         }
+        // outside recoverLock: openRecordingTap takes this object's lock first, then recoverLock
+        retargetRecordingTap();
     }
 
     private void extractFromAssets(File workingDir) {

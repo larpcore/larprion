@@ -359,8 +359,7 @@ EXPORT aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *build
         auto it = gBuilders.find(builder);
         if (it != gBuilders.end()) {
             cfg = it->second;
-            haveCfg = true;
-            gBuilders.erase(it);
+            haveCfg = true;         // kept until AAudioStreamBuilder_delete: the builder may open again
         }
     }
 
@@ -373,6 +372,9 @@ EXPORT aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *build
     }
 
     aaudio_result_t rc = gReal.openStream(builder, stream);
+    // the stream has its own copy of the callback: give the builder the game's back, so that a retry or a second open
+    // never carries a pointer to this hook, which is freed on failure or on close
+    if (hook) gReal.setDataCallback(builder, cfg.origCb, cfg.origUserData);
     if (rc != AAUDIO_OK || !stream || !*stream) {
         delete hook;
         return rc;
