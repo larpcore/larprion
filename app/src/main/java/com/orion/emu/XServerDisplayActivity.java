@@ -2592,14 +2592,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        // a finger puts the controller aside, so the keyboard asked for is the system's again
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            Pad.INSTANCE.setActive(false);
+            Pad.INSTANCE.resetStick();
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         // while the menu is up, sticks and wheels move through it
         if (layer != null && layer.getMenuOpen()) {
-            int code = Pad.INSTANCE.stickKey(event);
-            if (code != 0) {
-                dispatchKeyEvent(new KeyEvent(event.getDownTime(), event.getEventTime(), KeyEvent.ACTION_DOWN, code, 0, 0, event.getDeviceId(), 0, 0, event.getSource()));
-                return true;
-            }
+            if (Pad.INSTANCE.stick(event, () -> layer.getMenuOpen() && hasWindowFocus(), key -> {
+                dispatchKeyEvent(key);
+                return kotlin.Unit.INSTANCE;
+            })) return true;
             return super.dispatchGenericMotionEvent(event);
         }
 

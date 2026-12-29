@@ -5,6 +5,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -104,44 +107,73 @@ object Pad {
     fun steers(key: Int) = key in steering
 
     private var stickCode = 0
-    private var stickLastEmit = 0L
+    private val stickTimer = Handler(Looper.getMainLooper())
+    private var stickRepeat: Runnable? = null
 
     fun resetStick() {
         stickCode = 0
+        stickRepeat?.let { stickTimer.removeCallbacks(it) }
+        stickRepeat = null
     }
 
     /**
-     * The left stick as cross keys, for menus: an analog stick never becomes a key event by itself, so without
-     * this only the hat works. One step per tilt (with a slow repeat while held), again when it re-centres.
+     * The left stick as cross keys, for menus. Android makes cross keys of its own out of any joystick motion left
+     * unhandled, so every event of a tilted stick is taken here, or one tilt would move two steps. One step per
+     * tilt, then a slow repeat while held for as long as [listening] says so. True when the event is dealt with.
      */
-    fun stickKey(event: MotionEvent): Int {
-        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) && !event.isFromSource(InputDevice.SOURCE_GAMEPAD)) return 0
+    fun stick(event: MotionEvent, listening: () -> Boolean, send: (KeyEvent) -> Unit): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) && !event.isFromSource(InputDevice.SOURCE_GAMEPAD)) return false
+        if (event.actionMasked != MotionEvent.ACTION_MOVE) return false
+        // the hat is left to Android, which already turns it into cross keys
+        if (kotlin.math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > 0.5f ||
+            kotlin.math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > 0.5f
+        ) {
+            resetStick()
+            return false
+        }
         val x = event.getAxisValue(MotionEvent.AXIS_X)
         val y = event.getAxisValue(MotionEvent.AXIS_Y)
         val ax = kotlin.math.abs(x)
         val ay = kotlin.math.abs(y)
         val most = maxOf(ax, ay)
         if (most < 0.35f) {
-            stickCode = 0
-            return 0
+            val held = stickCode != 0
+            resetStick()
+            return held
         }
         val code = if (ax > ay) {
             if (x > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         } else {
             if (y > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
         }
-        if (code != stickCode) {
-            if (most < 0.55f) return 0
-            stickCode = code
-            stickLastEmit = event.eventTime
-            return code
+        if (code == stickCode || most < 0.55f) return true
+        resetStick()
+        stickCode = code
+        val device = event.deviceId
+        val source = event.source
+        // down and up both: a slider saves its value on the release
+        fun press() {
+            val now = SystemClock.uptimeMillis()
+            send(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, device, 0, 0, source))
+            send(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, 0, device, 0, 0, source))
         }
-        if (event.eventTime - stickLastEmit >= 350) {
-            stickLastEmit = event.eventTime
-            return code
+        val repeat = object : Runnable {
+            override fun run() {
+                if (stickRepeat !== this) return
+                if (!listening() || InputDevice.getDevice(device) == null) {
+                    resetStick()
+                    return
+                }
+                press()
+                if (stickRepeat === this) stickTimer.postDelayed(this, 350)
+            }
         }
-        return 0
+        stickRepeat = repeat
+        stickTimer.postDelayed(repeat, 350)
+        press()
+        return true
     }
+
 
     /** True when the event is dealt with here. [canGoBack] says whether B has anywhere to lead. */
     fun key(event: KeyEvent, model: LibraryViewModel, canGoBack: Boolean): Boolean {

@@ -25,11 +25,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -41,6 +44,7 @@ import kotlinx.coroutines.delay
 object PadKeyboardPrefs {
     const val SIZE = "pad_keyboard_size"
     const val POSITION = "pad_keyboard_position"
+    const val SIDE = "pad_keyboard_side"
     const val OPACITY = "pad_keyboard_opacity"
 }
 
@@ -53,8 +57,11 @@ object PadKeyboardPrefs {
 fun PadKeyboardDialog(onInput: (String) -> Unit, onBackspace: () -> Unit, onClose: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
-    val size = remember { prefs.getFloat(PadKeyboardPrefs.SIZE, 0.9f) }.coerceIn(0.7f, 1.3f)
+    val size = remember { prefs.getFloat(PadKeyboardPrefs.SIZE, 0.9f) }.coerceIn(0.4f, 1.3f)
+    // below full size the gaps and lettering shrink with the keys, so the labels still fit
+    val shrink = size.coerceAtMost(1f)
     val position = remember { prefs.getInt(PadKeyboardPrefs.POSITION, 2) }.coerceIn(0, 2)
+    val side = remember { prefs.getInt(PadKeyboardPrefs.SIDE, 1) }.coerceIn(0, 2)
     val opacity = remember { prefs.getFloat(PadKeyboardPrefs.OPACITY, 0.92f) }.coerceIn(0.4f, 1f)
     var shift by remember { mutableStateOf(false) }
     PadButton(KeyEvent.KEYCODE_BUTTON_B, "Close keyboard") { onClose() }
@@ -72,25 +79,23 @@ fun PadKeyboardDialog(onInput: (String) -> Unit, onBackspace: () -> Unit, onClos
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        CompositionLocalProvider(LocalPadScope provides pad) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalPadScope provides pad, LocalDensity provides Density(density.density, density.fontScale * shrink)) {
             Box(
                 Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } }
                     .padding(12.dp)
                     .focusRequester(pad.whole).onFocusChanged { pad.focused = it.hasFocus }.focusGroup(),
-                contentAlignment = when (position) {
-                    0 -> Alignment.TopCenter
-                    1 -> Alignment.Center
-                    else -> Alignment.BottomCenter
-                },
+                // -1, 0, 1: left, middle, right and top, center, bottom
+                contentAlignment = BiasAlignment(side - 1f, position - 1f),
             ) {
                 val shape = RoundedCornerShape(20.dp)
                 Column(
-                    Modifier.fillMaxWidth().widthIn(max = (560 * size).dp)
+                    Modifier.widthIn(max = (560 * size).dp).fillMaxWidth()
                         .pointerInput(Unit) { detectTapGestures {} }
                         .background(SheetFill.copy(alpha = opacity), shape)
                         .border(1.dp, InkFaint.copy(alpha = 0.35f * opacity), shape)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = (14 * shrink).dp, vertical = (12 * shrink).dp),
+                    verticalArrangement = Arrangement.spacedBy((8 * shrink).dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Keyboard", Modifier.weight(1f).padding(start = 4.dp), color = Ink, style = MaterialTheme.typography.titleMedium)
@@ -102,22 +107,23 @@ fun PadKeyboardDialog(onInput: (String) -> Unit, onBackspace: () -> Unit, onClos
                         shift = false
                     }
                     val keyHeight = (42 * size).dp
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val gap = (5 * shrink).dp
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         "1234567890".forEachIndexed { index, c ->
                             PadKey(c.toString(), Modifier.weight(1f).padStart(index == 0), keyHeight) { onInput(c.toString()) }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         "qwertyuiop".forEach { c ->
                             PadKey(letter(c), Modifier.weight(1f), keyHeight) { pressLetter(c) }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         "asdfghjkl'".forEach { c ->
                             PadKey(letter(c), Modifier.weight(1f), keyHeight) { pressLetter(c) }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
                         PadKey("Shift", Modifier.weight(1.5f), keyHeight, lit = shift) { shift = !shift }
                         "zxcvbnm".forEach { c ->
                             PadKey(letter(c), Modifier.weight(1f), keyHeight) { pressLetter(c) }
@@ -126,7 +132,7 @@ fun PadKeyboardDialog(onInput: (String) -> Unit, onBackspace: () -> Unit, onClos
                         PadKey(".", Modifier.weight(1f), keyHeight) { onInput(".") }
                         PadKey("Bksp", Modifier.weight(1.5f), keyHeight) { onBackspace() }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
                         PadKey("Space", Modifier.weight(3f), keyHeight) { onInput(" ") }
                         listOf("-", "_", "/", "@", ":").forEach { s ->
                             PadKey(s, Modifier.weight(1f), keyHeight) { onInput(s) }
