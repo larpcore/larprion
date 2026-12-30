@@ -34,7 +34,7 @@ object Backup {
     private const val LIMIT_ENTRIES = 20_000
 
     /** Settings files that go in the backup, by their name. A key that holds a secret never does. */
-    private val PREFS = listOf("default", "playtime_stats", "steam", "gog", "epic")
+    private val PREFS = listOf("default", "playtime_stats", "steam", "gog", "epic", "modtools")
     private val SKIPPED_KEYS = setOf("inputcontrols_app_version", "orion_path_uri")
 
     /** Container settings that name a version of a component: those may not be on the phone after a reinstall, so a restored container takes the current ones. */
@@ -44,7 +44,7 @@ object Backup {
 
     class Report(
         var containersMade: Int = 0, var containersKept: Int = 0, var gamesAdded: Int = 0, var gamesMissing: Int = 0,
-        var steamLeft: Int = 0, var settings: Int = 0, var profiles: Int = 0,
+        var steamLeft: Int = 0, var settings: Int = 0, var profiles: Int = 0, var tools: Int = 0,
     )
 
     // ---- the zip itself (pure) ----
@@ -191,6 +191,14 @@ object Backup {
         File(app.filesDir, "profiles").listFiles { f -> f.isFile && f.length() <= 4L shl 20 }.orEmpty().forEach { f ->
             if (safeName(f.name)) entries["profiles/${f.name}"] = f.readBytes()
         }
+        // the imported mod tools, with everything they need to run; the transient rollback copies stay out
+        val modtools = File(app.filesDir, "modtools")
+        modtools.listFiles { f -> f.isDirectory }.orEmpty().forEach { dir ->
+            dir.walkTopDown().filter { it.isFile && it.length() in 1..64L shl 20 }.forEach { f ->
+                val rel = f.relativeTo(modtools).path
+                if (safeName(rel)) entries["modtools/$rel"] = f.readBytes()
+            }
+        }
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull().orEmpty()
         entries["manifest.json"] = JSONObject().put("format", FORMAT).put("created", now).put("app", version)
             .put("containers", containerIds).put("games", gameIds).toString().toByteArray()
@@ -248,6 +256,18 @@ object Backup {
             if (!name.startsWith("profiles/")) continue
             val target = File(profiles, name.removePrefix("profiles/"))
             if (!target.exists()) { target.writeBytes(bytes); report.profiles++ }
+        }
+
+        // mod tools that are not on the phone; one that is there stays as it is
+        val modtools = File(app.filesDir, "modtools").apply { mkdirs() }
+        for ((name, bytes) in entries) {
+            if (!name.startsWith("modtools/")) continue
+            val target = File(modtools, name.removePrefix("modtools/"))
+            if (!target.exists()) {
+                target.parentFile?.mkdirs()
+                target.writeBytes(bytes)
+                report.tools++
+            }
         }
 
         // containers
