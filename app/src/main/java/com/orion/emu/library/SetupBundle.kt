@@ -83,6 +83,8 @@ object SetupBundle {
     const val ITEM_SETTINGS_LIBRARY = "settings:library"
     const val ITEM_SETTINGS_CONTROLS = "settings:controls"
     const val ITEM_SETTINGS_EXTRAS = "settings:extras"
+    const val ITEM_MODS_TOOLS = "mods:tools"
+    const val ITEM_MODS_PREFS = "mods:prefs"
 
     const val ITEM_SYSTEM_IMAGEFS = "system:imagefs"
     const val ITEM_SYSTEM_WINE_LEGACY = "system:wine"
@@ -609,6 +611,21 @@ object SetupBundle {
             }.joinToString(" · ").ifEmpty { "None added" },
             available = soundFontCount > 0 || hasWallpaper,
         )
+        val modToolCount = File(app.filesDir, "modtools").listFiles { f -> f.isDirectory }.orEmpty().size
+        items += BackupItem(
+            ITEM_MODS_TOOLS,
+            Category.SETTINGS,
+            "Mod manager tools",
+            if (modToolCount == 0) "No mod tools imported" else "$modToolCount mod tool(s)",
+            available = modToolCount > 0,
+        )
+        items += BackupItem(
+            ITEM_MODS_PREFS,
+            Category.SETTINGS,
+            "Mod manager settings",
+            "Game folders, toggles & values",
+            available = app.getSharedPreferences("modtools", Context.MODE_PRIVATE).all.isNotEmpty(),
+        )
 
         // 2. System files & Proton / Wine
         val imageFs = ImageFs.find(app)
@@ -1119,6 +1136,7 @@ object SetupBundle {
         includeLibrary: Boolean,
         includeControls: Boolean,
         includePrefs: Boolean,
+        includeMods: Boolean = false,
     ): LinkedHashMap<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         for ((name, bytes) in rawEntries) {
@@ -1126,6 +1144,7 @@ object SetupBundle {
                 name == "manifest.json" -> continue
                 name.startsWith("containers/") || name.startsWith("library/") -> if (includeLibrary) out[name] = bytes
                 name.startsWith("profiles/") -> if (includeControls) out[name] = bytes
+                name.startsWith("modtools/") || name == "settings/modtools.json" -> if (includeMods) out[name] = bytes
                 name == "settings/steam.json" || name == "settings/gog.json" || name == "settings/epic.json" -> {
                     // Store prefs belong under ACCOUNTS (`meta.storePrefs`), never leak into generic settings zip
                 }
@@ -1239,14 +1258,16 @@ object SetupBundle {
             val includeLibrary = ITEM_SETTINGS_LIBRARY in wantedIds
             val includeControls = ITEM_SETTINGS_CONTROLS in wantedIds
             val includeExtras = ITEM_SETTINGS_EXTRAS in wantedIds
-            if (includePrefs || includeTheme || includeLibrary || includeControls || includeExtras) {
+            val includeMods = ITEM_MODS_TOOLS in wantedIds
+            if (includePrefs || includeTheme || includeLibrary || includeControls || includeExtras || includeMods) {
                 onProgress(8, "Preparing settings, library & controls…")
-                if (includePrefs || includeLibrary || includeControls) {
+                if (includePrefs || includeLibrary || includeControls || includeMods) {
                     val filteredZipMap = filterBackupZipEntries(
                         Backup.snapshot(app, now),
                         includeLibrary = includeLibrary,
                         includeControls = includeControls,
                         includePrefs = includePrefs,
+                        includeMods = includeMods,
                     ).toMutableMap()
                     filteredZipMap["settings/default.json"]?.let { bytes ->
                         val json = JSONObject(String(bytes))
@@ -1747,9 +1768,10 @@ object SetupBundle {
             val wantLibrary = ITEM_SETTINGS_LIBRARY in wantedIds
             val wantControls = ITEM_SETTINGS_CONTROLS in wantedIds
             val wantExtras = ITEM_SETTINGS_EXTRAS in wantedIds
+            val wantMods = ITEM_MODS_TOOLS in wantedIds
             var restoredSettings = false
 
-            if (wantPrefs || wantTheme || wantLibrary || wantControls || wantExtras) {
+            if (wantPrefs || wantTheme || wantLibrary || wantControls || wantExtras || wantMods) {
                 onProgress(76, "Restoring settings, containers & profiles…")
                 openEntry(EXTRAS_ARCHIVE)?.use { ins ->
                     val stage = File(app.cacheDir, "setup_extras_unpack").apply { SafeFiles.delete(this); mkdirs() }
@@ -1780,7 +1802,7 @@ object SetupBundle {
                 val savedStorePrefs = snapshotPrefs(app, STORE_PREF_FILES.filter { it !in selectedStores })
                 val backupStageZip = File(app.cacheDir, "setup_inner_backup.zip")
                 SafeFiles.delete(backupStageZip)
-                if ((wantPrefs || wantLibrary || wantControls) && hasEntry(BACKUP_FILE)) {
+                if ((wantPrefs || wantLibrary || wantControls || wantMods) && hasEntry(BACKUP_FILE)) {
                     try {
                         val rawEntries = openEntry(BACKUP_FILE)?.use { Backup.read(it) }
                         if (rawEntries != null) {
@@ -1789,6 +1811,7 @@ object SetupBundle {
                                 includeLibrary = wantLibrary,
                                 includeControls = wantControls,
                                 includePrefs = wantPrefs,
+                                includeMods = wantMods,
                             )
                             backupStageZip.outputStream().use { Backup.write(it, filtered) }
                             Backup.restore(app, backupStageZip, games)
