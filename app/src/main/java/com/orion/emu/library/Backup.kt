@@ -194,7 +194,7 @@ object Backup {
         // the imported mod tools, with everything they need to run; the transient rollback copies stay out
         val modtools = File(app.filesDir, "modtools")
         modtools.listFiles { f -> f.isDirectory }.orEmpty().forEach { dir ->
-            dir.walkTopDown().filter { it.isFile && it.length() in 1..64L shl 20 }.forEach { f ->
+            dir.walkTopDown().filter { it.isFile && it.length() in 1..(64L shl 20) }.forEach { f ->
                 val rel = f.relativeTo(modtools).path
                 if (safeName(rel)) entries["modtools/$rel"] = f.readBytes()
             }
