@@ -19,6 +19,7 @@ import com.orion.emu.inputcontrols.InputControlsManager
 import com.orion.emu.midi.MidiManager
 import com.orion.emu.widget.TouchscreenGestures
 import org.json.JSONArray
+import java.io.File
 
 /** A value that can be stored, with the words it is shown in. */
 data class Choice(val value: String, val label: String)
@@ -67,7 +68,16 @@ class SetupChoices(context: Context, val arm64ec: Boolean) {
     val box64Presets: List<Choice> = Box64PresetManager.getPresets("box64", app).map { Choice(it.id, it.name) }
 
     /** The Vulkan wrappers, the ones that are not on the phone marked with the size of their download. */
-    val wrappers: List<Choice> = OptionalPacks.offer(app, VulkanWrappers.all.map { it.id }, { VulkanWrappers.byId(it).pack })
+    val wrappers: List<Choice> = buildList {
+        addAll(OptionalPacks.offer(app, VulkanWrappers.all.map { it.id }, { VulkanWrappers.byId(it).pack }))
+        // wrapper packs installed from files, whose names the manifest does not know
+        val known = VulkanWrappers.all.map { it.id }.toSet() + VulkanWrappers.all.mapNotNull { it.pack }
+        val folder = File(Packs.folder(app), "graphics_driver")
+        folder.listFiles()?.filter { it.isFile && it.extension == "tzst" }?.forEach { pack ->
+            val id = pack.name.removeSuffix(".tzst")
+            if (id !in known && "graphics_driver/${pack.name}" !in known && VulkanWrappers.byId(id).id == id) add(Choice(id, id))
+        }
+    }.distinctBy { it.value }
         .map { Choice(it.value, VulkanWrappers.byId(it.value).title + it.label.removePrefix(it.value)) }
 
     /** The wrappers that are not on the phone yet, and whether there is no way to get them now. */

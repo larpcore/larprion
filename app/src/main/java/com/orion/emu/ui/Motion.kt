@@ -2,12 +2,18 @@ package com.orion.emu.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -124,3 +130,14 @@ fun FastScroller(state: LazyGridState, count: Int, letter: (Int) -> String, modi
         }
     }
 }
+
+private val Ease = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+
+/** Page and tab moves ride a near-critical spring: no hard start or stop, and a shorter travel than the old tweens. */
+internal fun forward(): ContentTransform =
+    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
+        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeOut(tween(160)))
+
+internal fun backward(): ContentTransform =
+    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
+        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeOut(tween(160)))

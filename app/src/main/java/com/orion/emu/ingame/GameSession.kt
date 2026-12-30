@@ -144,7 +144,8 @@ interface GameSession {
 
     fun menuOpened()
     fun menuClosed()
-    /** The Orion FG page is open (true) or not: frame generation is paused behind the menu, except while this page shows its numbers. */
+    /** The task manager page opened: the game wakes up, so its processes show what they are really doing. */
+    fun taskManagerOpen(open: Boolean)
     fun frameGenPageOpen(open: Boolean)
     fun leave()
 }

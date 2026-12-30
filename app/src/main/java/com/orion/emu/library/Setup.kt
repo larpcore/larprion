@@ -10,6 +10,7 @@ data class Option(val field: String, val part: String? = null, val fallback: Str
 object Parts {
     fun separator(field: String): Char = when (field) {
         "graphicsDriverConfig" -> ';'
+        "dllOverrides" -> ';'
         "envVars" -> ' '
         else -> ','
     }
@@ -47,7 +48,7 @@ object Parts {
     }
 
     /** The stored values a game copies whole although it may want only one entry of them. */
-    val PARTED = setOf("eglConfig", "dxwrapperConfig", "graphicsDriverConfig", "bcnConfig", "wincomponents", "logConfig")
+    val PARTED = setOf("eglConfig", "dxwrapperConfig", "graphicsDriverConfig", "bcnConfig", "wincomponents", "logConfig", "dllOverrides")
 
     /** [text] with [part] set to [value], or without it for null. The other entries keep their order. */
     fun put(field: String, text: String, part: String, value: String?): String {

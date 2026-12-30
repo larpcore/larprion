@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 
 public class WineRegistryEditor implements Closeable {
@@ -396,6 +397,78 @@ public class WineRegistryEditor implements Closeable {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /** The names of the subkeys directly under [parentKey], e.g. "Wine" under "Software"; empty lists the roots. */
+    public ArrayList<String> listKeys(String parentKey) {
+        boolean roots = parentKey == null || parentKey.isEmpty();
+        String prefix = roots ? "[" : "[" + escape(parentKey) + "\\";
+        ArrayList<String> names = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(new FileReader(cloneFile), StreamUtils.BUFFER_SIZE)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.startsWith(prefix)) continue;
+                String rest = line.substring(prefix.length());
+                int end = rest.indexOf('"');
+                if (end <= 0) continue;
+                String name = unescape(rest.substring(0, end));
+                if (name.contains("\\")) continue;
+                names.add(name);
+            }
+        } catch (IOException e) {}
+        return names;
+    }
+
+    /** The values of [key]: name (null for the default "@") to raw data as written in the file. */
+    public LinkedHashMap<String, String> listValues(String key) {
+        LinkedHashMap<String, String> values = new LinkedHashMap<>();
+        Location keyLocation = getKeyLocation(key);
+        if (keyLocation == null || keyLocation.start >= keyLocation.end) return values;
+        try (BufferedReader reader = new BufferedReader(new FileReader(cloneFile), StreamUtils.BUFFER_SIZE)) {
+            reader.skip(keyLocation.start);
+            int read = 0;
+            String currentName = null;
+            StringBuilder currentData = new StringBuilder();
+            while (read < keyLocation.length()) {
+                String line = reader.readLine();
+                if (line == null) break;
+                read += line.length() + 1;
+                if (line.isEmpty()) break;
+                int at = -1;
+                if (line.startsWith("@=")) at = 1;
+                else if (line.startsWith("\"")) {
+                    int close = line.indexOf('"', 1);
+                    while (close > 1 && line.charAt(close - 1) == '\\') close = line.indexOf('"', close + 1);
+                    if (close != -1 && close + 1 < line.length() && line.charAt(close + 1) == '=') at = close + 1;
+                }
+                if (at > 0) {
+                    if (currentName != null || currentData.length() > 0) values.put(currentName, currentData.toString());
+                    String name = line.startsWith("@=") ? null : unescape(line.substring(1, at - 2));
+                    String data = unescape(line.substring(at + 1));
+                    // hex values may continue on the next line(s)
+                    if (data.startsWith("hex:") && !data.endsWith(",") && !data.endsWith("\\")) {
+                        values.put(name, data);
+                        currentName = null;
+                        currentData.setLength(0);
+                    } else if (data.startsWith("hex:")) {
+                        currentName = name;
+                        currentData.setLength(0);
+                        currentData.append(data);
+                    } else {
+                        values.put(name, data);
+                    }
+                } else if (currentName != null) {
+                    currentData.append(line.trim());
+                    if (!line.trim().endsWith(",") && !line.trim().endsWith("\\")) {
+                        values.put(currentName, currentData.toString());
+                        currentName = null;
+                        currentData.setLength(0);
+                    }
+                }
+            }
+            if (currentName != null || currentData.length() > 0) values.put(currentName, currentData.toString());
+        } catch (IOException e) {}
+        return values;
     }
 
     public void importReg(String regFile) {

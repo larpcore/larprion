@@ -190,7 +190,15 @@ object VulkanWrappers {
 
     val all: List<Wrapper> = listOf(ORION_WRAPPER, GAMENATIVE, FRISTONERR, LEEGAO)
 
-    fun byId(id: String?): Wrapper = all.firstOrNull { it.id == id } ?: ORION_WRAPPER
+    fun byId(id: String?): Wrapper = all.firstOrNull { it.id == id }
+        ?: id?.takeIf { it.startsWith("wrapper-") }?.let { installed ->
+            // a wrapper laid in by the file manager: a plain build that takes the common settings
+            Wrapper(
+                installed, installed.removePrefix("wrapper-").replaceFirstChar { it.uppercase() },
+                "A wrapper pack installed from a file", "graphics_driver/$installed.tzst",
+                Kind.ARCHIVE, null, setOf(Feature.CARD, Feature.MEMORY), TUNING,
+            )
+        } ?: ORION_WRAPPER
 
     /**
      * The wrapper a container runs on. DXML talks to the phone's driver through Orion's own wrapper only, whatever

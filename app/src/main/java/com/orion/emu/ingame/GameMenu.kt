@@ -199,7 +199,11 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
                     Page.UPSCALER -> UpscalerPage(session)
                     Page.POWER -> PowerPage(session)
                     Page.FRAMEGEN -> FrameGenPage(session)
-                    Page.TASKS -> TasksPage(session, actions)
+                    Page.TASKS -> {
+                        LaunchedEffect(Unit) { session.taskManagerOpen(true) }
+                        DisposableEffect(Unit) { onDispose { session.taskManagerOpen(false) } }
+                        TasksPage(session, actions)
+                    }
                     Page.FRIENDS -> session.friends?.let { FriendsPage(it) }
                     Page.LOGS -> session.logs?.let { LogsPage(it) }
                 }

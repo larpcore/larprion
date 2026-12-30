@@ -8,6 +8,8 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -199,6 +201,21 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
     /** Removes a file this screen copied into the cache; never touches paths the user chose. */
     fun deleteStaged(path: String?) {
         if (path != null && File(path).parentFile == context.cacheDir) runCatching { File(path).delete() }
+    }
+
+    // back leaves a dialog, then a tool page, then the tool itself; only after all that does the screen go
+    BackHandler(enabled = pendingVariation != null || editRow != null || dropRow != null || confirmAction != null || confirmRollback != null || editItemTarget != null || folderPicker || openedPage != null || opened != null) {
+        when {
+            pendingVariation != null -> { deleteStaged(pendingVariation?.base?.path); pendingVariation = null }
+            editRow != null -> editRow = null
+            dropRow != null -> dropRow = null
+            confirmAction != null -> confirmAction = null
+            confirmRollback != null -> confirmRollback = null
+            editItemTarget != null -> editItemTarget = null
+            folderPicker -> { folderPicker = false; pendingFolderRow = null }
+            openedPage != null -> openedPage = null
+            opened != null -> { opened = null; plugin = null; mods = emptyList(); openedPage = null }
+        }
     }
 
     fun triggerRow(row: ToolRow, item: ToolListItem? = null, path: String? = null, staged: File? = null) {
@@ -436,13 +453,21 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
             if (opened == null) "Mod manager" else (opened?.title ?: "Mod manager"),
             subtitle = if (opened != null) descriptor?.game?.title?.ifBlank { null } else null,
             modifier = wide,
-            onBack = {
-                if (openedPage != null) openedPage = null
+            onBack = {                if (openedPage != null) openedPage = null
                 else if (opened != null) { opened = null; plugin = null; mods = emptyList(); openedPage = null }
                 else model.back()
             },
         )
     }) { inner ->
+        AnimatedContent(
+            (opened?.id ?: "-") to (openedPage ?: ""), Modifier.fillMaxSize(),
+            transitionSpec = {
+                val deeper = (targetState.second.isNotEmpty() && initialState.second.isEmpty()) ||
+                    (targetState.first != "-" && initialState.first == "-")
+                if (deeper) forward() else backward()
+            },
+            label = "modmanager",
+        ) { _ ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner,
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             if (opened == null) {
@@ -629,6 +654,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                     }
                 }
             }
+        }
         }
     }
 }

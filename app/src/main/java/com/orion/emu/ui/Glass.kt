@@ -705,10 +705,18 @@ fun GlassField(
 @Composable
 fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, actions: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val orientation = LocalConfiguration.current.orientation
-    val dismiss by rememberUpdatedState(onDismiss)
     val thin = LocalThinDialogs.current
+    // the dialog grows in, and shrinks out before it is gone; back and a tap beside it both take this road
+    var leaving by remember { mutableStateOf(false) }
+    val close = {
+        if (!leaving) leaving = true
+        Unit
+    }
+    val anim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, androidx.compose.animation.core.tween(170)) }
+    LaunchedEffect(leaving) { if (leaving) { anim.animateTo(0f, androidx.compose.animation.core.tween(130)); onDismiss() } }
     // the dialog is told about the keyboard, to stay above it
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         LaunchedEffect(orientation) { (view.parent as? DialogWindowProvider)?.window?.let { SystemBars.follow(it, orientation) } }
         LaunchedEffect(thin) { if (thin) (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
@@ -722,12 +730,13 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
         // The window covers the screen whatever the dialog's height. A window only as tall as the dialog is told of
         // less keyboard once the dialog is smaller, which made it grow, be covered and shrink again, without end.
         Box(
-            Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dismiss() } }
+            Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }
                 .systemBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = if (cramped) 4.dp else 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 Modifier.widthIn(max = 380.dp).fillMaxWidth()
+                    .graphicsLayer { alpha = anim.value; val k = 0.94f + 0.06f * anim.value; scaleX = k; scaleY = k }
                     .clip(shape).background(if (thin) ThinFill else SheetFill).background(GlassFill).border(1.dp, GlassEdge, shape)
                     // a tap on the dialog itself is not a tap beside it
                     .pointerInput(Unit) { detectTapGestures {} }.padding(if (cramped) 6.dp else 14.dp),

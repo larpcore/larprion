@@ -123,17 +123,6 @@ val LocalShared = compositionLocalOf<Shared?> { null }
 fun Modifier.sharedArt(@Suppress("UNUSED_PARAMETER") key: String): Modifier = this
 
 // Material's emphasized decelerate: quick off the mark, a long soft landing - the curve page moves feel silkiest on.
-private val Ease = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-
-/** Page and tab moves ride a near-critical spring: no hard start or stop, and a shorter travel than the old tweens. */
-private fun forward(): ContentTransform =
-    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
-        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeOut(tween(160)))
-
-private fun backward(): ContentTransform =
-    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
-        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeOut(tween(160)))
-
 @Composable
 fun OrionApp(model: LibraryViewModel, host: Host) {
     val theme = LocalTheme.current
@@ -220,6 +209,8 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                         is Screen.CloudSaves -> CloudScreen(model, page.store, page.key, page.game, page.containerId)
                         is Screen.SaveBackups -> SaveBackupsScreen(model, host, page.id)
                         Screen.ModManager -> ModManagerScreen(model, host)
+                        is Screen.Registry -> RegistryScreen(model, host, page.containerId)
+                        is Screen.Files -> FilesScreen(model, host, page.containerId)
                         Screen.Containers -> ContainersScreen(model, host, landscape)
                         Screen.Components -> ComponentsScreen(model, host)
                         Screen.Updates -> UpdatesScreen(model, host)

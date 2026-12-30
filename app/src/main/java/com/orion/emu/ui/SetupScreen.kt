@@ -194,6 +194,7 @@ private object O {
     val rumbleIntensity = Option("rumbleIntensity", fallback = "100")
     val rumbleMotors = Option("rumbleMotors", fallback = "both")
     val variables = Option("envVars")
+    val dllOverrides = Option("dllOverrides")
 }
 
 private class Loaded(val setup: Setup, val choices: SetupChoices, val engine: GameEngine?)
@@ -1175,6 +1176,9 @@ private fun SetupEditor.WineSection(model: LibraryViewModel, host: Host) {
             Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp), color = Amber, style = MaterialTheme.typography.labelSmall,
         )
     }
+    SettingsGroup("DLL overrides") {
+        DllOverridesEditor()
+    }
     SettingsGroup("Take from Microsoft instead of Wine") {
         this@WineSection.choices.componentIds.forEach { Switch(this@WineSection.choices.componentName(it), O.component(it), icon = Icons.Package) }
     }
@@ -1192,6 +1196,7 @@ private fun SetupEditor.WineSection(model: LibraryViewModel, host: Host) {
         )
         Switch("No network", O.blockNetwork, "Games see no connection", icon = Icons.NoNetwork)
         Switch("Run as administrator", O.runAsAdmin, "Every program starts with administrator rights", icon = Icons.Cpu)
+        if (!setup.isGame) SettingRow("Registry editor", detail = "Browse and edit HKCU and HKLM", icon = Icons.Pencil, onClick = { model.open(Screen.Registry(setup.containerId)) })
         if (!setup.isGame) Pick("Mouse warping", O.mouseWarp, values("disable" to "Off", "enable" to "When a game asks", "force" to "Always"), icon = Icons.Mouse)
     }
     if (!setup.isGame) DesktopGroup(model, host)

@@ -3,6 +3,7 @@ package com.orion.emu.core;
 import android.content.Context;
 
 import com.orion.emu.container.Container;
+import com.orion.emu.container.Shortcut;
 import com.orion.emu.xenvironment.ImageFs;
 
 import org.json.JSONArray;
@@ -67,6 +68,65 @@ public abstract class WineUtils {
             for (String name : direct3dLibs) registryEditor.setStringValue(dllOverridesKey, name, "native,builtin");
             for (String name : xinputLibs) registryEditor.setStringValue(dllOverridesKey, name, "builtin,native");
             setWindowMetrics(registryEditor);
+        }
+    }
+
+    /** Syncs the DLL overrides the user set for a container (prefix-wide) and for one game (its AppDefaults
+     * section, where Wine looks first). Entries applied last time but gone now are removed; the graphics and
+     * xinput entries that applySystemTweaks and overrideWinComponentDlls manage are never touched. */
+    public static void applyDllOverrides(Container container, Shortcut shortcut, String containerOverrides, String gameOverrides, String exeName) {
+        File userRegFile = new File(container.getRootDir(), ".wine/user.reg");
+        final String dllOverridesKey = "Software\\Wine\\DllOverrides";
+
+        // the container's own: the user's entries live beside the managed ones, so removal is limited to what we applied before
+        String lastApplied = container.getExtra("dllOverridesApplied", "");
+        String wantedContainer = containerOverrides == null ? "" : containerOverrides;
+        if (!lastApplied.equals(wantedContainer)) {
+            try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+                removeGoneOverrides(registryEditor, dllOverridesKey, lastApplied, wantedContainer);
+                setOverrides(registryEditor, dllOverridesKey, wantedContainer);
+            }
+            container.putExtra("dllOverridesApplied", wantedContainer);
+        }
+
+        // the game's own: kept under the exe's AppDefaults section, scoped to that one program; the
+        // applied set lives on the shortcut, since a container holds many games
+        if (shortcut == null || exeName == null || exeName.isEmpty()) return;
+        String lastGameApplied = shortcut.getExtra("dllOverridesApplied", "");
+        String wantedGame = gameOverrides == null ? "" : gameOverrides;
+        if (lastGameApplied.equals(wantedGame)) return;
+        String gameKey = "Software\\Wine\\AppDefaults\\" + exeName + "\\DllOverrides";
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            removeGoneOverrides(registryEditor, gameKey, lastGameApplied, wantedGame);
+            setOverrides(registryEditor, gameKey, wantedGame);
+            if (wantedGame.isEmpty()) registryEditor.removeKey(gameKey, false);
+        }
+        shortcut.putExtra("dllOverridesApplied", wantedGame);
+        shortcut.saveData();
+    }
+
+    /** Sets every "name=order" part of [overrides] as a string value under [key]. */
+    private static void setOverrides(WineRegistryEditor registryEditor, String key, String overrides) {
+        for (String part : overrides.split(";")) {
+            int at = part.indexOf('=');
+            if (at <= 0) continue;
+            String name = part.substring(0, at).trim();
+            String order = part.substring(at + 1).trim();
+            if (!name.isEmpty() && !order.isEmpty()) registryEditor.setStringValue(key, name, order);
+        }
+    }
+
+    /** Removes the values [registryEditor] has under [key] that [lastApplied] named and [wanted] no longer does. */
+    private static void removeGoneOverrides(WineRegistryEditor registryEditor, String key, String lastApplied, String wanted) {
+        for (String part : lastApplied.split(";")) {
+            int at = part.indexOf('=');
+            String name = (at > 0 ? part.substring(0, at) : part).trim();
+            if (name.isEmpty()) continue;
+            boolean stillWanted = false;
+            for (String next : wanted.split(";")) {
+                if (next.substring(0, next.indexOf('=') > 0 ? next.indexOf('=') : 0).trim().equalsIgnoreCase(name)) stillWanted = true;
+            }
+            if (!stillWanted) registryEditor.removeValue(key, name);
         }
     }
 

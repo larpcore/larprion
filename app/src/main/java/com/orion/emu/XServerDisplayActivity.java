@@ -2148,12 +2148,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     public void menuClosed() {
         menuUp = false;
         applyFrameGenPause();
-        // the game does not stay frozen behind a menu that is gone
-        setPaused(false);
         if (touchpadView != null) {
             touchpadView.requestFocus();
             if (cursorLock) touchpadView.requestPointerCapture();
         }
+    }
+
+    @Override
+    public void taskManagerOpen(boolean open) {
+        // a frozen game shows frozen processes: the task manager is only honest about a running game
+        if (open && isPaused) setPaused(false);
     }
 
     @Override
@@ -2272,6 +2276,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         
         // Pads reach Wine through libfakeinput (XInput + DInput); just make sure DInput isn't hidden
         WineUtils.setJoystickRegistryKeys(container, true, false);
+
+        // DLL overrides the user set: the container's prefix-wide, a game's own for its executable only
+        try {
+            WineUtils.applyDllOverrides(container, shortcut, container.getDllOverrides(),
+                    shortcut != null ? shortcut.getExtra("dllOverrides", "") : "",
+                    shortcut != null ? shortcut.getExecutable() : null);
+        } catch (Exception e) {
+            Log.e("XServerDisplayActivity", "Could not apply DLL overrides", e);
+        }
 
         if (containerDataChanged) container.saveData();
     }

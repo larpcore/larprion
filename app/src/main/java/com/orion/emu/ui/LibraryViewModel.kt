@@ -90,6 +90,10 @@ sealed interface Screen {
     data class SaveBackups(val id: String) : Screen
     /** Import and run mod tools. */
     data object ModManager : Screen
+    /** Browse and edit a container's Wine registry. */
+    data class Registry(val containerId: Int) : Screen
+    /** Browse a container's drives: its C, and the mapped Android folders. */
+    data class Files(val containerId: Int) : Screen
     data object Containers : Screen
     data object Components : Screen
     /** The version of Orion and of its parts, and what has a newer one. */

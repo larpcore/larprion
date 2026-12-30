@@ -856,6 +856,22 @@ class GameLibrary(context: Context) {
         })
     }
 
+    /** Runs a program of a container without adding it to the library; the file explorer uses this. */
+    fun launchProgram(activity: Activity, containerId: Int, program: File, title: String) {
+        val container = ContainerManager(app).getContainerById(containerId)
+            ?: throw IllegalStateException("Container not found")
+        val dos = reach(container, program)
+        val dir = File(app.cacheDir, "launchers").apply { mkdirs() }
+        val name = DosPaths.fileName(title)
+        val file = File(dir, "${System.currentTimeMillis()}-$name.desktop")
+        file.writeText(DosPaths.desktopFile(name, ImageFs.find(app).wineprefix, dos))
+        activity.startActivity(Intent(activity, XServerDisplayActivity::class.java).apply {
+            putExtra("container_id", containerId)
+            putExtra("shortcut_path", file.path)
+            putExtra("shortcut_name", title)
+        })
+    }
+
     /** The container, and the game if it was a game's settings, that a session with no game was started from, once. */
     fun takeReturnSetup(): Pair<Int, String?>? = prefs.getString(KEY_RETURN_SETUP, null)?.also { prefs.edit().remove(KEY_RETURN_SETUP).apply() }
         ?.split(':', limit = 2)?.let { (id, game) -> id.toIntOrNull()?.let { it to game.ifEmpty { null } } }
@@ -1031,6 +1047,7 @@ class GameLibrary(context: Context) {
         "lc_all" to c.lC_ALL,
         "startupSelection" to c.startupSelection.toString(),
         "wincomponents" to over("wincomponents", Container.DEFAULT_WINCOMPONENTS, c.winComponents),
+        "dllOverrides" to c.getDllOverrides(),
         "blockNetwork" to c.getExtra("blockNetwork", "0"),
         "runAsAdmin" to c.getExtra("runAsAdmin", "0"),
         "ramBoosterEnabled" to c.getExtra("ramBoosterEnabled", "0"),
@@ -1097,6 +1114,7 @@ class GameLibrary(context: Context) {
                 "lc_all" -> c.lC_ALL = value
                 "startupSelection" -> c.startupSelection = value.toByte()
                 "wincomponents" -> c.winComponents = value
+                "dllOverrides" -> c.dllOverrides = value
                 "blockNetwork" -> c.putExtra("blockNetwork", value)
                 "runAsAdmin" -> c.putExtra("runAsAdmin", value)
                 "ramBoosterEnabled" -> c.putExtra("ramBoosterEnabled", value)
@@ -1523,13 +1541,13 @@ class GameLibrary(context: Context) {
         const val KEY_BUNDLED_DRIVERS = "orion_drivers_turnip27"
         const val OLD_DXVK_HUD = "devinfo,fps,frametimes,gpuload,version,api"
         const val NOT_SET = "\u0000"
-        val COMBINED = setOf("eglConfig", "graphicsDriverConfig", "bcnConfig", "wincomponents", "logConfig")
+        val COMBINED = setOf("eglConfig", "graphicsDriverConfig", "bcnConfig", "wincomponents", "logConfig", "dllOverrides")
         val CONTAINER_ONLY = setOf("name", "cpuListWoW64", "drives", "desktopTheme", "mouseWarp", "wineVersion")
         val OVERRIDES = listOf(
             "screenSize", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution", "fakeResolution",
             "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "microphone", "emulator", "fexcoreVersion",
             "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
-            "envVars", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
+            "envVars", "dllOverrides", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
             "directController", "stickUpdateRate", "controllerIdentity", "rumbleTarget", "rumbleIntensity", "rumbleMotors",
             "orionOverlay",
         )

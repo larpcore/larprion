@@ -51,6 +51,7 @@ public class Container {
     private String dxwrapper = DEFAULT_DXWRAPPER;
     private String dxwrapperConfig = "";
     private String wincomponents = DEFAULT_WINCOMPONENTS;
+    private String dllOverrides = "";
     private String audioDriver = DEFAULT_AUDIO_DRIVER;
     private String drives = DEFAULT_DRIVES;
     private String wineVersion = WineInfo.MAIN_WINE_VERSION.identifier();
@@ -159,6 +160,14 @@ public class Container {
 
     public void setWinComponents(String wincomponents) {
         this.wincomponents = wincomponents;
+    }
+
+    public String getDllOverrides() {
+        return dllOverrides;
+    }
+
+    public void setDllOverrides(String dllOverrides) {
+        this.dllOverrides = dllOverrides != null ? dllOverrides : "";
     }
 
     public String getDrives() {
@@ -419,6 +428,7 @@ public class Container {
             if (!bcnConfig.isEmpty()) data.put("bcnConfig", bcnConfig);
             data.put("audioDriver", audioDriver);
             data.put("wincomponents", wincomponents);
+            if (!dllOverrides.isEmpty()) data.put("dllOverrides", dllOverrides);
             data.put("drives", drives);
             data.put("showFPS", showFPS);
             data.put("fullscreenStretched", fullscreenStretched);
@@ -481,6 +491,9 @@ public class Container {
                     break;
                 case "wincomponents" :
                     setWinComponents(data.getString(key));
+                    break;
+                case "dllOverrides" :
+                    setDllOverrides(data.getString(key));
                     break;
                 case "dxwrapper" :
                     setDXWrapper(data.getString(key));

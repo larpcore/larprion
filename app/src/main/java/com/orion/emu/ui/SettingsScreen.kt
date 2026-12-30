@@ -89,6 +89,15 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
+            SettingsGroup("Files", Modifier.widthIn(max = 620.dp)) {
+                SettingRow(
+                    "File manager", icon = Icons.Folder,
+                    detail = "The phone's files and the containers' drives; install drivers and packages",
+                    onClick = { model.open(Screen.Files(-1)) },
+                )
+            }
+        }
+        item {
             SettingsGroup("Wine", Modifier.widthIn(max = 620.dp)) {
                 SettingRow(
                     "Containers", detail = "Create, copy, delete and set up",
