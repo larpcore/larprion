@@ -1684,7 +1684,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private int nisSharpness = 25;
     private int fsrSharpness = 20;
     private int gsrSharpness = 100;
-    private int upscaleQuality = 1;
+    private int upscaleQuality = 2;
     private boolean autoSharpen = true;
     private com.orion.emu.ingame.FrameGenSettings frameGen = new com.orion.emu.ingame.FrameGenSettings(false, 0, 4, 60, false);
 

@@ -594,7 +594,7 @@ private fun UpscalerPage(session: GameSession) {
         }
     }
     if (kind == 4) {
-        Text("Auto: uses the cheapest upscaler this GPU can run, in order of preference: GSR 1 (OpenGL ES 3.1), NVIDIA NIS or AMD FSR 1 (OpenGL ES 3.0), then plain scaling. FSR at 1.00 stops skips RCAS and runs EASU in a single pass.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+        Text("Auto: picks the model by quality tier: Fast uses GSR 1 first, Balanced prefers NVIDIA NIS, Quality prefers AMD FSR 1, falling back by what the GPU supports.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
     if (kind == 0 || kind == 4) {
         LabelledSlider("GSR sharpness", "$gsr %", (gsr - 50) / 100f, 0f..1f) {
@@ -604,15 +604,11 @@ private fun UpscalerPage(session: GameSession) {
         if (kind == 0)
             Text("Snapdragon Game Super Resolution 1: an edge-aware upscaler whose sharpness grows with the scale. 100 % follows the automatic sharpness; lower is softer, higher is sharper. Needs OpenGL ES 3.1; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
-    if (kind == 1 || kind == 4) {
-        Label("NIS quality / cost")
+    if (kind == 1 || kind == 2 || kind == 4) {
+        Label(when (kind) { 1 -> "NIS quality / cost"; 2 -> "FSR quality / cost"; else -> "Upscaler quality / cost" })
         QualityChoices(quality) { setQuality(it) }
         if (kind == 1)
             Text("Style and sharpness from NVIDIA Image Scaling 1.0.3. Higher values sharpen edges more; 25 % is a light touch.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
-    }
-    if (kind == 2 || kind == 4) {
-        Label("FSR quality / cost")
-        QualityChoices(quality) { setQuality(it) }
         if (kind == 2)
             Text("AMD FidelityFX Super Resolution 1: edge-adaptive spatial upscaling (EASU) followed by RCAS sharpening. Lower stops sharpen more: 0.00 is maximum, 0.20 is FSR's default, 1.00 turns RCAS off (EASU only, fully soft). Needs OpenGL ES 3.0; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
@@ -650,7 +646,7 @@ private fun QualityChoices(selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         choices.forEach { (value, label) -> Pick(label, selected == value, Modifier.weight(1f)) { onSelect(value) } }
     }
-    Text("Fast uses regular linear scaling. Balanced uses a lighter NIS filter or a soft FSR RCAS pass. Quality uses full NIS or FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    Text("Fast: light NIS edge sharpening, single-pass FSR sharpening, or GSR. Balanced: 3×3 NIS or FSR EASU with soft RCAS. Quality: full NIS or full FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
