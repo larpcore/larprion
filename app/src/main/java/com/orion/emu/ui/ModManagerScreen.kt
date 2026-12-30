@@ -65,7 +65,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -102,6 +104,8 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    var toolsLoaded by remember { mutableStateOf(false) }
+    var loadedFor by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var progressLabel by remember { mutableStateOf<String?>(null) }
     var cancelRequested by remember { mutableStateOf(false) }
@@ -139,36 +143,47 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
     val folder = customFolder ?: game?.program?.let { GameFiles.gameFolder(it)?.absolutePath }
 
     LaunchedEffect(refresh) {
-        loading = true
+        // the first fill gets a spinner; later refreshes update the lists in place
+        if (!toolsLoaded) loading = true
         tools = withContext(Dispatchers.IO) { runCatching { ModTools.installed(context) }.getOrDefault(emptyList()) }
         loading = false
+        toolsLoaded = true
     }
     LaunchedEffect(opened, folder, refresh) {
         val t = opened
-        if (t == null) { plugin = null; mods = emptyList(); return@LaunchedEffect }
+        if (t == null) {
+            plugin = null; descriptor = null; mods = emptyList(); listItems = emptyMap(); imageMap = emptyMap(); loadedFor = null
+            return@LaunchedEffect
+        }
+        // switching tools shows a spinner; refreshing data after an action updates in place
+        val sameTool = loadedFor == t.id
+        if (!sameTool) { loading = true; plugin = null; descriptor = null }
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val p = ModTools.loadPlugin(context, t)
                 val d = p.describe()
-                val list = if (folder != null) p.listMods(context, folder) else emptyList()
-                val allLists = d.lists + d.pages.flatMap { it.lists }
-                val items: Map<String, List<ToolListItem>> = if (folder != null) allLists.associate { it.id to ((p as? ModToolListPlugin)?.listItems(context, folder, it.id) ?: emptyList<ToolListItem>()) } else emptyMap()
-                ModLoad(p, d, list, items)
+                if (folder == null) ModLoad(p, d, emptyList(), emptyMap(), emptyMap())
+                else coroutineScope {
+                    val allLists = d.lists + d.pages.flatMap { it.lists }
+                    val modsAwait = async { p.listMods(context, folder) }
+                    val itemsAwait = async {
+                        allLists.associate { l -> l.id to ((p as? ModToolListPlugin)?.listItems(context, folder, l.id) ?: emptyList<ToolListItem>()) }
+                    }
+                    val imagesAwait = async {
+                        (p as? ModToolMediaPlugin)?.let { mp ->
+                            d.sections.flatMap { s -> s.rows }.filter { it.type == ToolRowType.IMAGE }
+                                .mapNotNull { row -> mp.image(context, folder, row.id)?.let { row.id to it } }.toMap()
+                        } ?: emptyMap()
+                    }
+                    ModLoad(p, d, modsAwait.await(), itemsAwait.await(), imagesAwait.await())
+                }
             }
         }
-        result.onSuccess { plugin = it.plugin; descriptor = it.descriptor; mods = it.mods; listItems = it.lists; error = null }
-            .onFailure { plugin = null; descriptor = null; error = it.message ?: it.toString() }
-    }
-
-    LaunchedEffect(descriptor, plugin, folder, refresh) {
-        val p = plugin; val d = descriptor; val f = folder
-        imageMap = if (p is ModToolMediaPlugin && d != null && f != null) withContext(Dispatchers.IO) {
-            runCatching {
-                d.sections.flatMap { it.rows }.filter { it.type == ToolRowType.IMAGE }.mapNotNull { row ->
-                    p.image(context, f, row.id)?.let { row.id to it }
-                }.toMap()
-            }.getOrDefault(emptyMap())
-        } else emptyMap()
+        result.onSuccess {
+            plugin = it.plugin; descriptor = it.descriptor; mods = it.mods; listItems = it.lists; imageMap = it.images
+            loadedFor = t.id; error = null
+        }.onFailure { if (!sameTool) { plugin = null; descriptor = null }; error = it.message ?: it.toString() }
+        loading = false
     }
     fun runTask(label: String, task: () -> Unit, done: () -> Unit = {}) {
         if (busy != null) return
@@ -623,6 +638,7 @@ private data class ModLoad(
     val descriptor: ToolDescriptor,
     val mods: List<ToolModInfo>,
     val lists: Map<String, List<ToolListItem>>,
+    val images: Map<String, ByteArray>,
 )
 
 /** A mod archive staged for install, waiting for the user to pick one of the plugin's variations. */

@@ -167,6 +167,14 @@ class GameLibrary(context: Context) {
     val collections = GameCollections(File(app.filesDir, "collections.json"))
     private val prefs = PreferenceManager.getDefaultSharedPreferences(app)
     private val containerLock = Mutex()
+    private var cachedManagers: Pair<Long, ContainerManager>? = null
+
+    /** A recently built [ContainerManager], reused for a moment so bursts of reads parse the containers once. */
+    private fun cachedManager(): ContainerManager = synchronized(this) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        cachedManagers?.takeIf { now - it.first < MANAGER_CACHE_MS }?.second
+            ?: ContainerManager(app).also { cachedManagers = now to it }
+    }
 
     var onlineArt: Boolean
         get() = prefs.getBoolean(KEY_ONLINE, true)
@@ -222,7 +230,7 @@ class GameLibrary(context: Context) {
         adoptBundledDrivers()
         val playtime = app.getSharedPreferences("playtime_stats", Context.MODE_PRIVATE)
         val seen = HashSet<String>()
-        return ContainerManager(app).loadShortcuts().map { shortcut ->
+        return cachedManager().loadShortcuts().map { shortcut ->
             var id = shortcut.getExtra("uuid")
             // duplicating a container copies the ids with the shortcuts, so the second one gets its own
             if (id.isEmpty() || id.any { !it.isLetterOrDigit() && it != '-' } || !seen.add(id)) {
@@ -441,7 +449,7 @@ class GameLibrary(context: Context) {
         val program = game.program ?: return GameFiles.Plan.Refused("Orion cannot find the game's program.")
         val folder = GameFiles.gameFolder(program) ?: return GameFiles.Plan.Refused("The program has no folder of its own.")
         val storage = storageRoots()
-        val drives = ContainerManager(app).containers.flatMap { DosPaths.parse(it.drives) }
+        val drives = cachedManager().containers.flatMap { DosPaths.parse(it.drives) }
             .map { it.target }.filter { it.isNotEmpty() }.map(::File)
         val others = games().filter { it.id != game.id }.mapNotNull { it.program }
         GameFiles.refusal(folder, storage, drives, others)?.let { return GameFiles.Plan.Refused(it) }
@@ -498,12 +506,12 @@ class GameLibrary(context: Context) {
     }
 
     /** What the dock said about the last start in a container. */
-    fun dockReport(containerId: Int): DockReport? = ContainerManager(app).getContainerById(containerId)?.let(SteamPlay::report)
+    fun dockReport(containerId: Int): DockReport? = cachedManager().getContainerById(containerId)?.let(SteamPlay::report)
 
     /** The folder of a container, where its Windows drive lies. */
-    fun containerHome(containerId: Int): File? = ContainerManager(app).getContainerById(containerId)?.rootDir
+    fun containerHome(containerId: Int): File? = cachedManager().getContainerById(containerId)?.rootDir
 
-    private fun shortcutOf(game: Game, manager: ContainerManager = ContainerManager(app)): Shortcut? {
+    private fun shortcutOf(game: Game, manager: ContainerManager = cachedManager()): Shortcut? {
         val container = manager.getContainerById(game.containerId) ?: return null
         return if (game.shortcut.isFile) Shortcut(container, game.shortcut) else null
     }
@@ -939,7 +947,7 @@ class GameLibrary(context: Context) {
     /** Everything that can be set for a container, or, with [game], for that game in it. */
     fun setup(containerId: Int, game: Game?): Setup? {
         if (!systemReady()) return null
-        val manager = ContainerManager(app)
+        val manager = cachedManager()
         val container = manager.getContainerById(containerId) ?: return null
         val contents = ContentsManager(app).apply { syncContents() }
         val arm64ec = WineInfo.fromIdentifier(app, contents, container.wineVersion).isArm64EC
@@ -1187,7 +1195,7 @@ class GameLibrary(context: Context) {
         val installed = listOf(ContentProfile.ContentType.CONTENT_TYPE_WINE, ContentProfile.ContentType.CONTENT_TYPE_PROTON)
             .flatMap { contents.getProfiles(it).orEmpty() }
             .filter { it.remoteUrl == null && it.sourceUrl != null && originOf(it.sourceUrl) in origins }
-        val containers = ContainerManager(app).containers
+        val containers = cachedManager().containers
         val found = ArrayList<WineSwitch>()
         for (group in installed.groupBy { it.type to it.verName.lowercase() }.values) {
             val newest = group.maxByOrNull { it.verCode } ?: continue
@@ -1269,7 +1277,7 @@ class GameLibrary(context: Context) {
     }
 
     /** The switches a player can still undo. */
-    fun undoable(): List<SwitchUndo.Entry> = SwitchUndo.list(ContainerManager(app).containers.map(::targetOf))
+    fun undoable(): List<SwitchUndo.Entry> = SwitchUndo.list(cachedManager().containers.map(::targetOf))
 
     private fun targetOf(c: Container) = SwitchUndo.Target(c.id, c.name, c.rootDir, c.wineVersion, c.fexCoreVersion, c.box64Version)
 
@@ -1307,7 +1315,7 @@ class GameLibrary(context: Context) {
      */
     fun componentSwitches(origins: Set<String>): List<ComponentSwitch> {
         val contents = ContentsManager(app).apply { syncContents() }
-        val containers = ContainerManager(app).containers
+        val containers = cachedManager().containers
         val kinds = listOf(
             ContentProfile.ContentType.CONTENT_TYPE_FEXCORE to "FEXCore",
             ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64 to "WOWBox64",
@@ -1362,7 +1370,7 @@ class GameLibrary(context: Context) {
 
     fun containers(): List<ContainerRow> {
         if (!systemReady()) return emptyList()
-        val manager = ContainerManager(app)
+        val manager = cachedManager()
         val counts = manager.loadShortcuts().groupingBy { it.container.id }.eachCount()
         val default = defaultOf(manager)?.id
         return manager.containers.sortedBy { it.id }.map {
@@ -1497,6 +1505,8 @@ class GameLibrary(context: Context) {
     }
 
     private companion object {
+        /** How long one parsed set of containers is reused for reads before it is built again. */
+        const val MANAGER_CACHE_MS = 2_000L
         const val DEFAULT_MARK = "orionDefault"
         const val KEY_ONLINE = "orion_online_art"
         const val KEY_TRAILERS = "orion_trailers"

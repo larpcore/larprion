@@ -606,16 +606,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     // what the pages of the games take from files, read ahead so that a page does not fill in while it is opening
     private val facts = HashMap<String, PageFacts>()
-    private var readingAhead: Job? = null
+    private val aheadQueue = java.util.concurrent.ConcurrentLinkedQueue<Game>()
+    private var aheadWorkers: List<Job> = emptyList()
 
     /** What was last read for a game's page, or null; the page reads it anew for itself. */
     fun facts(id: String): PageFacts? = facts[id]
 
     private fun readAhead(list: List<Game>) {
-        readingAhead?.cancel()
-        readingAhead = viewModelScope.launch {
-            for (game in list) {
-                facts[game.id] = withContext(Dispatchers.IO) { runCatching { PageFacts.read(getApplication(), library, game) }.getOrNull() } ?: continue
+        // only the games whose page facts are not warm yet; workers keep running across reloads
+        aheadQueue.addAll(list.filter { it.id !in facts.keys })
+        if (aheadWorkers.any { it.isActive }) return
+        aheadWorkers = (1..AHEAD_AT_ONCE).map {
+            viewModelScope.launch {
+                while (true) {
+                    val game = aheadQueue.poll() ?: break
+                    if (facts.containsKey(game.id)) continue
+                    facts[game.id] = withContext(Dispatchers.IO) { runCatching { PageFacts.read(getApplication(), library, game) }.getOrNull() } ?: continue
+                }
             }
         }
     }
@@ -1095,8 +1102,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         try {
             val (system, installed, boxes) = withContext(Dispatchers.IO) {
                 val ready = library.systemReady()
-                if (ready) runCatching { giveSteamCards() }
-                Triple(ready, library.games(), library.containers())
+                val scanned = library.games()
+                // only scan the library again when a card was actually added
+                val adopted = if (ready) runCatching { giveSteamCards(scanned) }.getOrDefault(false) else false
+                Triple(ready, if (adopted) library.games() else scanned, library.containers())
             }
             // the games the accounts own and the phone does not hold sit among the others, with the same pictures and page
             val waiting = if (!system) emptyList() else withContext(Dispatchers.IO) {
@@ -1130,13 +1139,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** The games Epic and GOG list for the signed-in accounts (as last read), less those already on the phone. */
     /** A Steam game that finished installing without a card (its program was not found then) gets one, or it would be nowhere. */
-    private suspend fun giveSteamCards() {
+    private suspend fun giveSteamCards(installed: List<Game>): Boolean {
         val app = getApplication<android.app.Application>()
         val steam = SteamLibrary(app)
         val busy = SteamDownloads.state.value.filterValues { it.unfinished }.keys
-        val missing = steam.installed().keys - library.games().mapNotNull { it.steamApp }.toSet() - busy
-        if (missing.isEmpty()) return
-        for (game in steam.cached().filter { it.id in missing }) runCatching { SteamPlay(app).addToLibrary(library, game) }
+        val missing = steam.installed().keys - installed.mapNotNull { it.steamApp }.toSet() - busy
+        if (missing.isEmpty()) return false
+        var added = false
+        for (game in steam.cached().filter { it.id in missing }) {
+            runCatching { SteamPlay(app).addToLibrary(library, game); added = true }
+        }
+        return added
     }
 
     private fun ownedGames(installed: List<Game>): List<OwnedGame> {
@@ -1376,14 +1389,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun renewArt() {
-        for (game in games.orEmpty().filter { library.oldTrailer(it) && renewed.add(it.id) }) {
-            withContext(Dispatchers.IO) { runCatching { library.renewTrailer(game.id) } }
-            reload()
+        // renew every stale trailer and hero first, then reload the library once
+        val trailers = games.orEmpty().filter { library.oldTrailer(it) && renewed.add(it.id) }
+        val heroes = games.orEmpty().filter { library.unseenHero(it) && repainted.add(it.id) }
+        if (trailers.isEmpty() && heroes.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            for (game in trailers) runCatching { library.renewTrailer(game.id) }
+            for (game in heroes) runCatching { library.renewHero(game.id) }
         }
-        for (game in games.orEmpty().filter { library.unseenHero(it) && repainted.add(it.id) }) {
-            withContext(Dispatchers.IO) { runCatching { library.renewHero(game.id) } }
-            reload()
-        }
+        reload()
     }
 
     private suspend fun fetch(id: String, work: () -> Unit) {
@@ -1735,6 +1749,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun makeDefault(id: Int) = task(null) { io { library.makeDefault(id) } }
 
     private companion object {
+        /** How many games get their page facts read at once. */
+        const val AHEAD_AT_ONCE = 4
+
         /** Minimum pause between automatic store re-reads while returning to the app in the same session. */
         const val STORES_EVERY_MS = 60_000L
         const val TAG = "OrionLibrary"
