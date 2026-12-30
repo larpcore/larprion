@@ -1500,7 +1500,7 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
         if (filter == gsrShader || filter == gradedGsrShader) {
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
             float edgeSharpness = filterChoice.edgeSharpness * gsrSharpness.load();
-            glUniform1f(filter->getUniformLoc("edgeSharpness"), std::min(std::max(edgeSharpness, 1.0f), 2.0f));
+            glUniform1f(filter->getUniformLoc("edgeSharpness"), std::min(std::max(edgeSharpness, 0.7f), 3.0f));
         }
         else if (isNis) {
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
