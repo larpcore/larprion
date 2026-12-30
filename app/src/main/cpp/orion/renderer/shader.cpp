@@ -113,6 +113,7 @@ FsrRcasShader::FsrRcasShader(bool graded) : Shader(fsr_rcas_vert, withGrade(fsr_
     uniformLocations["swap_colors"] = glGetUniformLocation(programId, "swap_colors");
     uniformLocations["texelSize"] = glGetUniformLocation(programId, "texelSize");
     uniformLocations["lobeScale"] = glGetUniformLocation(programId, "lobeScale");
+    uniformLocations["quality"] = glGetUniformLocation(programId, "quality");
     if (graded)
         locateGrade();
 }
@@ -126,6 +127,7 @@ NisShader::NisShader(bool graded) : Shader(nis_vert, withGrade(nis_frag, graded)
     uniformLocations["ViewportInfo"] = glGetUniformLocation(programId, "ViewportInfo");
     uniformLocations["coeffTex"] = glGetUniformLocation(programId, "coeffTex");
     uniformLocations["sharpness"] = glGetUniformLocation(programId, "sharpness");
+    uniformLocations["quality"] = glGetUniformLocation(programId, "quality");
     if (graded)
         locateGrade();
 

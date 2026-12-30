@@ -1684,6 +1684,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private int nisSharpness = 25;
     private int fsrSharpness = 20;
     private int gsrSharpness = 100;
+    private int upscaleQuality = 1;
     private boolean autoSharpen = true;
     private com.orion.emu.ingame.FrameGenSettings frameGen = new com.orion.emu.ingame.FrameGenSettings(false, 0, 4, 60, false);
 
@@ -1719,6 +1720,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                     if (up.length >= 3) fsrSharpness = Math.max(0, Math.min(100, Integer.parseInt(up[2])));
                     if (up.length >= 4) gsrSharpness = Math.max(50, Math.min(150, Integer.parseInt(up[3])));
                     if (up.length >= 5) autoSharpen = !up[4].equals("0");
+                    if (up.length >= 6) upscaleQuality = Math.max(0, Math.min(2, Integer.parseInt(up[5])));
                 }
             } catch (RuntimeException ignored) {}
         }
@@ -1751,7 +1753,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     private void showUpscaler() {
-        xServerView.nativeSetUpscaler(upscaler, nisSharpness / 100f, fsrSharpness / 100f, gsrSharpness / 100f, autoSharpen);
+        xServerView.nativeSetUpscaler(upscaler, nisSharpness / 100f, fsrSharpness / 100f, gsrSharpness / 100f, autoSharpen, upscaleQuality);
     }
 
     private void keepLook() {
@@ -1759,7 +1761,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         shortcut.putExtra("orionColor", colorPreset + ":" + colorStrength);
         shortcut.putExtra("orionFps", fpsLimit + ":" + fpsLimitChoice);
         shortcut.putExtra("orionPower", String.valueOf(powerPreset));
-        shortcut.putExtra("orionUpscaler", upscaler + ":" + nisSharpness + ":" + fsrSharpness + ":" + gsrSharpness + ":" + (autoSharpen ? "1" : "0"));
+        shortcut.putExtra("orionUpscaler", upscaler + ":" + nisSharpness + ":" + fsrSharpness + ":" + gsrSharpness + ":" + (autoSharpen ? "1" : "0") + ":" + upscaleQuality);
         shortcut.putExtra("orionFg", (frameGen.getEnabled() ? "1" : "0") + ":" + frameGen.getMode() + ":" + frameGen.getMultiplier() + ":" + frameGen.getTarget() + ":" + (frameGen.getQuality() ? "1" : "0") + ":" + frameGen.getCost() + ":" + (frameGen.getForce() ? "1" : "0"));
         shortcut.saveData();
     }
@@ -1827,6 +1829,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public int getGsrSharpness() {
         return gsrSharpness;
+    }
+
+    @Override
+    public int getUpscaleQuality() { return upscaleQuality; }
+
+    @Override
+    public void setUpscaleQuality(int quality) {
+        upscaleQuality = Math.max(0, Math.min(2, quality));
+        showUpscaler();
+        keepLook();
+    }
+
+    @Override
+    public void showUpscalerQuality(int quality) {
+        setUpscaleQuality(quality);
     }
 
     @Override

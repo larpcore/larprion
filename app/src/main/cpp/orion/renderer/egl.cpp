@@ -1434,6 +1434,7 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
     const int chosen = resolvedUpscaler();
     if (isFromWindow && !drawingScene && textureFilter != TextureFilter::Nearest && width > 0 && height > 0
             && filterChoice.kind == AutoFilter::Kind::Upscale && chosen == 2
+            && upscaleQuality.load() != 0
             && fsrEasuShader != nullptr && fsrEasuShader->isValid()
             && (fsrSharpness.load() >= 0.999f || (fsrRcasShader != nullptr && fsrRcasShader->isValid()))) {
         if (renderFsr(texture, length, xform, swapColors, width, height))
@@ -1444,8 +1445,14 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
         if (filterChoice.kind == AutoFilter::Kind::Upscale) {
             if (chosen == 3)
                 filter = nullptr;
+            else if (upscaleQuality.load() == 0)
+                filter = nullptr;
+            else if (chosen == 2 && upscaleQuality.load() == 1)
+                filter = gradeNow && gradedRcasShader && gradedRcasShader->isValid() ? static_cast<Shader *>(gradedRcasShader) : rcasShader;
             else if (chosen == 1 && nisShader != nullptr)
                 filter = gradeNow && gradedNisShader && gradedNisShader->isValid() ? static_cast<Shader *>(gradedNisShader) : nisShader;
+            else if (chosen == 2)
+                filter = nullptr;
             else
                 filter = gradeNow && gradedGsrShader && gradedGsrShader->isValid() ? static_cast<Shader *>(gradedGsrShader) : gsrShader;
         }
@@ -1476,6 +1483,7 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
         else if (isNis) {
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
             glUniform1f(filter->getUniformLoc("sharpness"), nisSharpness.load());
+            glUniform1i(filter->getUniformLoc("quality"), upscaleQuality.load());
             NisShader *ns = filter == gradedNisShader ? gradedNisShader : nisShader;
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, ns->coefficientTexture());
@@ -1545,7 +1553,7 @@ bool EGLRenderer::ensureFsrTarget(int width, int height) {
 bool EGLRenderer::renderFsr(GLTexture *texture, int length, float xform[], bool swapColors, int width, int height) {
     if (fsrEasuShader == nullptr || !fsrEasuShader->isValid())
         return false;
-    const bool noRcas = fsrSharpness.load() >= 0.999f;
+    const bool noRcas = fsrSharpness.load() >= 0.999f || upscaleQuality.load() == 0;
     if (!noRcas && (fsrRcasShader == nullptr || !fsrRcasShader->isValid()))
         return false;
     if (!viewportKnown) {
@@ -1644,6 +1652,7 @@ bool EGLRenderer::renderFsr(GLTexture *texture, int length, float xform[], bool 
     glUniform1i(finish->getUniformLoc("swap_colors"), swapColors ? 1 : 0);
     glUniform2f(finish->getUniformLoc("texelSize"), 1.0f / targetWidth, 1.0f / targetHeight);
     glUniform1f(finish->getUniformLoc("lobeScale"), static_cast<float>(std::exp2(-fsrSharpness.load())));      // 2^(-stops); FSR 1's default is 0.2 stops
+    glUniform1i(finish->getUniformLoc("quality"), upscaleQuality.load());
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindTexture(GL_TEXTURE_2D, 0);
     finish->disable();

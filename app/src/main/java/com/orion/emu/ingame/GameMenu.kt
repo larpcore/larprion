@@ -572,7 +572,12 @@ private fun UpscalerPage(session: GameSession) {
     var nis by remember { mutableStateOf(session.nisSharpness) }
     var fsr by remember { mutableStateOf(session.fsrSharpness) }
     var gsr by remember { mutableStateOf(session.gsrSharpness) }
+    var quality by remember { mutableStateOf(session.upscaleQuality) }
     var autoSharpen by remember { mutableStateOf(session.autoSharpen) }
+    fun setQuality(value: Int) {
+        quality = value
+        session.showUpscalerQuality(value)
+    }
     SettingsGroup(null) {
         Label("When the game is shown larger than it renders")
         val choices = listOf(4 to "Auto", 0 to "GSR 1", 1 to "NVIDIA NIS", 2 to "AMD FSR 1", 3 to "Off")
@@ -600,18 +605,14 @@ private fun UpscalerPage(session: GameSession) {
             Text("Snapdragon Game Super Resolution 1: an edge-aware upscaler whose sharpness grows with the scale. 100 % follows the automatic sharpness; lower is softer, higher is sharper. Needs OpenGL ES 3.1; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
     if (kind == 1 || kind == 4) {
-        LabelledSlider("NIS sharpness", "$nis %", nis / 100f, 0f..1f) {
-            nis = (it * 20).roundToInt() * 5
-            session.nisSharpness = nis
-        }
+        Label("NIS quality / cost")
+        QualityChoices(quality) { setQuality(it) }
         if (kind == 1)
             Text("Style and sharpness from NVIDIA Image Scaling 1.0.3. Higher values sharpen edges more; 25 % is a light touch.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
     if (kind == 2 || kind == 4) {
-        LabelledSlider("FSR RCAS sharpness", String.format(Locale.US, "%.2f stops", fsr / 100f), fsr / 100f, 0f..1f) {
-            fsr = (it * 20).roundToInt() * 5
-            session.fsrSharpness = fsr
-        }
+        Label("FSR quality / cost")
+        QualityChoices(quality) { setQuality(it) }
         if (kind == 2)
             Text("AMD FidelityFX Super Resolution 1: edge-adaptive spatial upscaling (EASU) followed by RCAS sharpening. Lower stops sharpen more: 0.00 is maximum, 0.20 is FSR's default, 1.00 turns RCAS off (EASU only, fully soft). Needs OpenGL ES 3.0; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
@@ -620,6 +621,18 @@ private fun UpscalerPage(session: GameSession) {
     }
     if (kind != 3) {
         SettingsGroup("Advanced") {
+            if (kind == 1 || kind == 4) {
+                LabelledSlider("NIS sharpness", "$nis %", nis / 100f, 0f..1f) {
+                    nis = (it * 20).roundToInt() * 5
+                    session.nisSharpness = nis
+                }
+            }
+            if (kind == 2 || kind == 4) {
+                LabelledSlider("FSR RCAS sharpness", String.format(Locale.US, "%.2f stops", fsr / 100f), fsr / 100f, 0f..1f) {
+                    fsr = (it * 20).roundToInt() * 5
+                    session.fsrSharpness = fsr
+                }
+            }
             SwitchRow(
                 "Auto sharpen near 1×", Icons.Pixels, autoSharpen,
                 detail = "Light AMD FSR 1 RCAS sharpening when a window is shown at almost its own size",
@@ -629,6 +642,15 @@ private fun UpscalerPage(session: GameSession) {
             }
         }
     }
+}
+
+@Composable
+private fun QualityChoices(selected: Int, onSelect: (Int) -> Unit) {
+    val choices = listOf(0 to "Fast", 1 to "Balanced", 2 to "Quality")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        choices.forEach { (value, label) -> Pick(label, selected == value, Modifier.weight(1f)) { onSelect(value) } }
+    }
+    Text("Fast uses regular linear scaling. Balanced uses a lighter NIS filter or a soft FSR RCAS pass. Quality uses full NIS or FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
