@@ -92,8 +92,6 @@ sealed interface Screen {
     data object Components : Screen
     /** The version of Orion and of its parts, and what has a newer one. */
     data object Updates : Screen
-    /** Optional game-specific mods and their downloadable tools. */
-    data object ModsCatalog : Screen
     /** What holds for Orion as a whole. */
     data object Preferences : Screen
     /** Theme presets, custom colours, the floating bar, the background and motion blur. */
