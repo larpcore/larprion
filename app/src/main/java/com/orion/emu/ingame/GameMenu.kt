@@ -646,7 +646,7 @@ private fun QualityChoices(selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         choices.forEach { (value, label) -> Pick(label, selected == value, Modifier.weight(1f)) { onSelect(value) } }
     }
-    Text("Fast: light 4-tap NIS, single-pass FSR sharpening, or GSR. Balanced: 3×3 NIS or FSR EASU with soft RCAS. Quality: full NIS or full FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    Text("Fast: light NIS edge sharpening, single-pass FSR sharpening, or GSR. Balanced: 3×3 NIS or FSR EASU with soft RCAS. Quality: full NIS or full FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

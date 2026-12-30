@@ -696,9 +696,18 @@ class NisShader : public Shader {
                     vec3 bottom = mix(c, d, f.x);
                     vec3 color = mix(top, bottom, f.y);
                     if (quality == 1) {
-                        float edge = max(max(length(a - b), length(a - c)), max(length(d - b), length(d - c)));
-                        float amount = sharpness * 0.5 * clamp(edge * 3.0, 0.0, 1.0);
-                        color = clamp(color + (color - (a + b + c + d) * 0.25) * amount, 0.0, 1.0);
+                        highp vec2 t = ViewportInfo.xy;
+                        vec3 u = sampleAt(vUV + vec2(0.0, -t.y));
+                        vec3 l = sampleAt(vUV + vec2(-t.x, 0.0));
+                        vec3 r = sampleAt(vUV + vec2(t.x, 0.0));
+                        vec3 dn = sampleAt(vUV + vec2(0.0, t.y));
+                        vec3 mn4 = min(min(u, l), min(r, dn));
+                        vec3 mx4 = max(max(u, l), max(r, dn));
+                        vec3 hitMin = mn4 / (4.0 * max(mx4, vec3(0.0001)));
+                        vec3 hitMax = (vec3(1.0) - mx4) / (4.0 * max(vec3(1.0) - mn4, vec3(0.0001)));
+                        vec3 lobe = max(-min(hitMin, hitMax), vec3(-0.1875));
+                        vec3 w = lobe * clamp(sharpness * 2.0, 0.0, 1.0);
+                        color = clamp(((u + l + r + dn) * w + color) / (vec3(1.0) + 4.0 * w), 0.0, 1.0);
                     } else {
                         highp vec2 t = ViewportInfo.xy;
                         vec3 n = sampleAt(vUV + vec2(-t.x, -t.y)) + sampleAt(vUV + vec2(0.0, -t.y)) + sampleAt(vUV + vec2(t.x, -t.y))
