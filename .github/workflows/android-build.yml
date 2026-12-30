@@ -16,8 +16,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-34" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+        with:
+          packages: 'platforms;android-34 build-tools;35.0.0 ndk;29.0.14206865 cmake;3.22.1'
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
       - name: Assemble debug APK
