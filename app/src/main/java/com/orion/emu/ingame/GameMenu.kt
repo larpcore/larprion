@@ -604,15 +604,11 @@ private fun UpscalerPage(session: GameSession) {
         if (kind == 0)
             Text("Snapdragon Game Super Resolution 1: an edge-aware upscaler whose sharpness grows with the scale. 100 % follows the automatic sharpness; lower is softer, higher is sharper. Needs OpenGL ES 3.1; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
-    if (kind == 1 || kind == 4) {
-        Label("NIS quality / cost")
+    if (kind == 1 || kind == 2 || kind == 4) {
+        Label(when (kind) { 1 -> "NIS quality / cost"; 2 -> "FSR quality / cost"; else -> "Upscaler quality / cost" })
         QualityChoices(quality) { setQuality(it) }
         if (kind == 1)
             Text("Style and sharpness from NVIDIA Image Scaling 1.0.3. Higher values sharpen edges more; 25 % is a light touch.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
-    }
-    if (kind == 2 || kind == 4) {
-        Label("FSR quality / cost")
-        QualityChoices(quality) { setQuality(it) }
         if (kind == 2)
             Text("AMD FidelityFX Super Resolution 1: edge-adaptive spatial upscaling (EASU) followed by RCAS sharpening. Lower stops sharpen more: 0.00 is maximum, 0.20 is FSR's default, 1.00 turns RCAS off (EASU only, fully soft). Needs OpenGL ES 3.0; on older drivers the picture falls back to linear.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
