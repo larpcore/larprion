@@ -10,6 +10,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -462,9 +467,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
         AnimatedContent(
             (opened?.id ?: "-") to (openedPage ?: ""), Modifier.fillMaxSize(),
             transitionSpec = {
-                val deeper = (targetState.second.isNotEmpty() && initialState.second.isEmpty()) ||
-                    (targetState.first != "-" && initialState.first == "-")
-                if (deeper) forward() else backward()
+                (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300)) { it / 24 }) togetherWith fadeOut(tween(90))
             },
             label = "modmanager",
         ) { _ ->

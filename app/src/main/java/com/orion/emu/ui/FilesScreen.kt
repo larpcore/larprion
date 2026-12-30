@@ -3,6 +3,11 @@ package com.orion.emu.ui
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -263,8 +268,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
         AnimatedContent(
             current, Modifier.fillMaxSize(),
             transitionSpec = {
-                val depth = { f: File? -> f?.path?.count { c -> c == '/' } ?: -1 }
-                if (depth(targetState) > depth(initialState)) forward() else backward()
+                (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300)) { it / 24 }) togetherWith fadeOut(tween(90))
             },
             label = "files",
         ) { folder ->

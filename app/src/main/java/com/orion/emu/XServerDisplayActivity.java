@@ -2137,6 +2137,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public void menuOpened() {
         menuUp = true;
+        // the game holds still while its menu is up: its threads starve the menu's own drawing
+        if (!isPaused) setPaused(true);
         applyFrameGenPause();
         if (inputControlsView != null) inputControlsView.releaseHeld();
         if (touchpadView != null) touchpadView.releaseGestures();
@@ -2148,6 +2150,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     public void menuClosed() {
         menuUp = false;
         applyFrameGenPause();
+        // the game does not stay frozen behind a menu that is gone
+        setPaused(false);
         if (touchpadView != null) {
             touchpadView.requestFocus();
             if (cursorLock) touchpadView.requestPointerCapture();
