@@ -594,7 +594,7 @@ private fun UpscalerPage(session: GameSession) {
         }
     }
     if (kind == 4) {
-        Text("Auto: uses the cheapest upscaler this GPU can run, in order of preference: GSR 1 (OpenGL ES 3.1), NVIDIA NIS or AMD FSR 1 (OpenGL ES 3.0), then plain scaling. FSR at 1.00 stops skips RCAS and runs EASU in a single pass.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+        Text("Auto: picks the model by quality tier: Fast uses GSR 1 first, Balanced prefers NVIDIA NIS, Quality prefers AMD FSR 1, falling back by what the GPU supports.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
     }
     if (kind == 0 || kind == 4) {
         LabelledSlider("GSR sharpness", "$gsr %", (gsr - 50) / 100f, 0f..1f) {
@@ -646,7 +646,7 @@ private fun QualityChoices(selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         choices.forEach { (value, label) -> Pick(label, selected == value, Modifier.weight(1f)) { onSelect(value) } }
     }
-    Text("Fast uses the lightest real upscaler pass (light NIS, FSR EASU only, or GSR). Balanced uses light NIS or a soft FSR RCAS pass. Quality uses full NIS or FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    Text("Fast: light 4-tap NIS, single-pass FSR sharpening, or GSR. Balanced: 3×3 NIS or FSR EASU with soft RCAS. Quality: full NIS or full FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

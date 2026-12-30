@@ -587,7 +587,7 @@ class NisShader : public Shader {
             uniform highp sampler2D coeffTex;     // 256 x 1 RGBA32F: the filter phases
             uniform int swap_colors;
             uniform float sharpness;              // 0..1
-            uniform int quality;                  // 0 is handled as linear by the renderer; 1 is four-tap fast NIS, 2 is full NIS
+            uniform int quality;                  // 1 is four-tap fast NIS, 2 is medium, 3 is full NIS
             in highp vec2 vUV;
             out vec4 fragColor;
 
@@ -684,7 +684,7 @@ class NisShader : public Shader {
                 highp vec2 pos = vUV * size - 0.5;
                 highp vec2 f = fract(pos);
                 const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-                if (quality == 1) {
+                if (quality == 1 || quality == 2) {
                     highp vec2 basePos = floor(pos);
                     highp vec2 lo = vec2(0.5) * ViewportInfo.xy;
                     highp vec2 uv00 = clamp((basePos + vec2(0.5)) * ViewportInfo.xy, lo, vec2(1.0) - lo);
@@ -695,9 +695,18 @@ class NisShader : public Shader {
                     vec3 top = mix(a, b, f.x);
                     vec3 bottom = mix(c, d, f.x);
                     vec3 color = mix(top, bottom, f.y);
-                    float edge = max(max(length(a - b), length(a - c)), max(length(d - b), length(d - c)));
-                    float amount = sharpness * 0.5 * clamp(edge * 3.0, 0.0, 1.0);
-                    color = clamp(color + (color - (a + b + c + d) * 0.25) * amount, 0.0, 1.0);
+                    if (quality == 1) {
+                        float edge = max(max(length(a - b), length(a - c)), max(length(d - b), length(d - c)));
+                        float amount = sharpness * 0.5 * clamp(edge * 3.0, 0.0, 1.0);
+                        color = clamp(color + (color - (a + b + c + d) * 0.25) * amount, 0.0, 1.0);
+                    } else {
+                        highp vec2 t = ViewportInfo.xy;
+                        vec3 n = sampleAt(vUV + vec2(-t.x, -t.y)) + sampleAt(vUV + vec2(0.0, -t.y)) + sampleAt(vUV + vec2(t.x, -t.y))
+                               + sampleAt(vUV + vec2(-t.x, 0.0)) + sampleAt(vUV + vec2(t.x, 0.0))
+                               + sampleAt(vUV + vec2(-t.x, t.y)) + sampleAt(vUV + vec2(0.0, t.y)) + sampleAt(vUV + vec2(t.x, t.y));
+                        vec3 blur = (n + color) / 9.0;
+                        color = clamp(color + (color - blur) * (sharpness * 0.9), 0.0, 1.0);
+                    }
                     vec4 outColor = vec4(color, 1.0);
                     if (swap_colors == 1) outColor.rgba = outColor.bgra;
 #ifdef GRADED
