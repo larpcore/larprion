@@ -102,6 +102,9 @@ interface GameSession {
     var fsrSharpness: Int
     /** Snapdragon GSR 1 edge sharpness scale, in percent (100 follows the scale). Live, and remembered with the game. */
     var gsrSharpness: Int
+    /** Quality/cost tier for NIS and FSR: 0 fast, 1 balanced, 2 quality. */
+    var upscaleQuality: Int
+    fun showUpscalerQuality(quality: Int)
     /** Whether windows shown at almost their own size get the light FSR 1 RCAS sharpening. Live, and remembered with the game. */
     var autoSharpen: Boolean
 

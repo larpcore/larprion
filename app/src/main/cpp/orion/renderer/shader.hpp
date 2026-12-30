@@ -495,8 +495,24 @@ class FsrRcasShader : public Shader {
             uniform int swap_colors;
             in highp vec2 vUV;
             out vec4 fragColor;
+            uniform int quality; // 1 uses a lower-cost soft sharpen; 2 uses RCAS
 
             void main() {
+                if (quality == 1) {
+                    vec3 a = texture(ps0, vUV + vec2(0.0, -texelSize.y)).rgb;
+                    vec3 d = texture(ps0, vUV + vec2(-texelSize.x, 0.0)).rgb;
+                    vec3 e = texture(ps0, vUV).rgb;
+                    vec3 f = texture(ps0, vUV + vec2(texelSize.x, 0.0)).rgb;
+                    vec3 h = texture(ps0, vUV + vec2(0.0, texelSize.y)).rgb;
+                    vec3 color = clamp(e + (e * 4.0 - a - d - f - h) * 0.035, 0.0, 1.0);
+                    vec4 result = vec4(color, 1.0);
+                    if (swap_colors == 1) result.rgba = result.bgra;
+#ifdef GRADED
+                    result.rgb = grade(result.rgb, vUV);
+#endif
+                    fragColor = result;
+                    return;
+                }
                 vec3 b = texture(ps0, vUV + vec2(0.0, -texelSize.y)).rgb;
                 vec3 d = texture(ps0, vUV + vec2(-texelSize.x, 0.0)).rgb;
                 vec3 e = texture(ps0, vUV).rgb;
@@ -571,6 +587,7 @@ class NisShader : public Shader {
             uniform highp sampler2D coeffTex;     // 256 x 1 RGBA32F: the filter phases
             uniform int swap_colors;
             uniform float sharpness;              // 0..1
+            uniform int quality;                  // 0 is handled as linear by the renderer; 1 is four-tap fast NIS, 2 is full NIS
             in highp vec2 vUV;
             out vec4 fragColor;
 
@@ -667,6 +684,28 @@ class NisShader : public Shader {
                 highp vec2 pos = vUV * size - 0.5;
                 highp vec2 f = fract(pos);
                 const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+                if (quality == 1) {
+                    highp vec2 basePos = floor(pos);
+                    highp vec2 lo = vec2(0.5) * ViewportInfo.xy;
+                    highp vec2 uv00 = clamp((basePos + vec2(0.5)) * ViewportInfo.xy, lo, vec2(1.0) - lo);
+                    highp vec2 uv10 = clamp(uv00 + vec2(ViewportInfo.x, 0.0), lo, vec2(1.0) - lo);
+                    highp vec2 uv01 = clamp(uv00 + vec2(0.0, ViewportInfo.y), lo, vec2(1.0) - lo);
+                    highp vec2 uv11 = clamp(uv00 + ViewportInfo.xy, lo, vec2(1.0) - lo);
+                    vec3 a = sampleAt(uv00), b = sampleAt(uv10), c = sampleAt(uv01), d = sampleAt(uv11);
+                    vec3 top = mix(a, b, f.x);
+                    vec3 bottom = mix(c, d, f.x);
+                    vec3 color = mix(top, bottom, f.y);
+                    float edge = max(max(length(a - b), length(a - c)), max(length(d - b), length(d - c)));
+                    float amount = sharpness * 0.18 * clamp(edge * 3.0, 0.0, 1.0);
+                    color = clamp(color + (color - (a + b + c + d) * 0.25) * amount, 0.0, 1.0);
+                    vec4 outColor = vec4(color, 1.0);
+                    if (swap_colors == 1) outColor.rgba = outColor.bgra;
+#ifdef GRADED
+                    outColor.rgb = grade(outColor.rgb, vUV);
+#endif
+                    fragColor = outColor;
+                    return;
+                }
                 int kx = phase(f.x);
                 int ky = phase(f.y);
                 float base = 0.0;
