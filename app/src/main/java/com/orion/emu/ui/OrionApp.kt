@@ -219,6 +219,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                         is Screen.StoreAchievements -> StoreAchievementsScreen(model, page.store, page.key, page.game)
                         is Screen.CloudSaves -> CloudScreen(model, page.store, page.key, page.game, page.containerId)
                         is Screen.SaveBackups -> SaveBackupsScreen(model, host, page.id)
+                        Screen.ModManager -> ModManagerScreen(model, host)
                         Screen.Containers -> ContainersScreen(model, host, landscape)
                         Screen.Components -> ComponentsScreen(model, host)
                         Screen.Updates -> UpdatesScreen(model, host)

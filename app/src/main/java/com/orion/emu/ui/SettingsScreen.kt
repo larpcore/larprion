@@ -152,6 +152,15 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
+            SettingsGroup("Modding", Modifier.widthIn(max = 620.dp)) {
+                SettingRow(
+                    "Mod manager", icon = Icons.Package,
+                    detail = "Import mod tools and manage installed mods",
+                    onClick = { model.open(Screen.ModManager) },
+                )
+            }
+        }
+        item {
             SettingsGroup("Privacy and security", Modifier.widthIn(max = 620.dp)) {
                 SettingRow("What Orion shares", detail = if (com.orion.emu.library.Reports.available) "No account, no ads, no tracking; crash reports only if you agree" else "No account, no ads, no tracking", onClick = { sharing = true }, icon = Icons.Shield)
                 if (com.orion.emu.library.Reports.available) SettingRow(

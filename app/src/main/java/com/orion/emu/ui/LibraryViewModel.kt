@@ -88,6 +88,8 @@ sealed interface Screen {
     /** [key] is the Steam app id or the GOG product id, by [store]. */
     data class CloudSaves(val store: String, val key: String, val game: String, val containerId: Int) : Screen
     data class SaveBackups(val id: String) : Screen
+    /** Import and run mod tools. */
+    data object ModManager : Screen
     data object Containers : Screen
     data object Components : Screen
     /** The version of Orion and of its parts, and what has a newer one. */
