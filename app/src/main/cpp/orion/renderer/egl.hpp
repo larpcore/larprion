@@ -95,6 +95,7 @@ class EGLRenderer {
         void makeGradedShaders();
         void setGradeUniforms(Shader *shader, int rows);
         float filterScale = 0.0f;                                                   // screen pixels per pixel of the X screen
+        float frameScale = 0.0f;                                                    // screen pixels per source pixel of the window drawn this frame
         int frameFilter = 0;                                                        // the filter that drew a window in this frame
         void chooseFilter();
         ANativeWindow *window = nullptr;

@@ -504,7 +504,7 @@ class FsrRcasShader : public Shader {
                     vec3 e = texture(ps0, vUV).rgb;
                     vec3 f = texture(ps0, vUV + vec2(texelSize.x, 0.0)).rgb;
                     vec3 h = texture(ps0, vUV + vec2(0.0, texelSize.y)).rgb;
-                    vec3 color = clamp(e + (e * 4.0 - a - d - f - h) * 0.035 * lobeScale, 0.0, 1.0);
+                    vec3 color = clamp(e + (e * 4.0 - a - d - f - h) * 0.10 * lobeScale, 0.0, 1.0);
                     vec4 result = vec4(color, 1.0);
                     if (swap_colors == 1) result.rgba = result.bgra;
 #ifdef GRADED
@@ -696,7 +696,7 @@ class NisShader : public Shader {
                     vec3 bottom = mix(c, d, f.x);
                     vec3 color = mix(top, bottom, f.y);
                     float edge = max(max(length(a - b), length(a - c)), max(length(d - b), length(d - c)));
-                    float amount = sharpness * 0.18 * clamp(edge * 3.0, 0.0, 1.0);
+                    float amount = sharpness * 0.5 * clamp(edge * 3.0, 0.0, 1.0);
                     color = clamp(color + (color - (a + b + c + d) * 0.25) * amount, 0.0, 1.0);
                     vec4 outColor = vec4(color, 1.0);
                     if (swap_colors == 1) outColor.rgba = outColor.bgra;

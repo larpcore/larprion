@@ -299,6 +299,7 @@ EGLBoolean EGLRenderer::drawFrame() {
     
     chooseFilter();
     frameFilter = -1;
+    frameScale = 0.0f;
     
     selectShaders();
     
@@ -311,11 +312,12 @@ EGLBoolean EGLRenderer::drawFrame() {
     if (fullCover)
         setBlendEnabled(true);
 
+    const float shownScale = frameScale > 0.0f ? frameScale : filterScale;
     if (frameFilter >= 0) {     // a frame without a window says nothing about the filter
-        int drawn = frameFilter | (static_cast<int>(filterScale * 100.0f + 0.5f) << 8);
+        int drawn = frameFilter | (static_cast<int>(shownScale * 100.0f + 0.5f) << 8);
         if ((drawnFilter.exchange(drawn) & 0xff) != frameFilter) {
             static const char *names[] = { "plain", "upscale (GSR 1)", "sharpen (RCAS)", "upscale (NIS)", "upscale (FSR 1)" };
-            __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "windows now drawn: %s at %.2fx", names[frameFilter], filterScale);
+            __android_log_print(ANDROID_LOG_INFO, "AutoFilter", "windows now drawn: %s at %.2fx", names[frameFilter], shownScale);
         }
     }
     if (cursorVisible) 
@@ -577,6 +579,7 @@ void EGLRenderer::presentScene(GLuint texture, int sceneWidth, int sceneHeight) 
     prepareDisplayTransform();
     chooseFilter();
     frameFilter = -1;
+    frameScale = 0.0f;
     selectShaders();
     drawShader->use();
     glUniform2f(drawShader->getUniformLoc("viewSize"), shownWidth(), shownHeight());
@@ -588,8 +591,9 @@ void EGLRenderer::presentScene(GLuint texture, int sceneWidth, int sceneHeight) 
     setBlendEnabled(false);
     renderDrawable(&scene, 6, tmpXForm1, true, false, sceneWidth, sceneHeight);
     setBlendEnabled(true);
+    const float shownScale = frameScale > 0.0f ? frameScale : filterScale;
     if (frameFilter >= 0) {
-        int drawn = frameFilter | (static_cast<int>(filterScale * 100.0f + 0.5f) << 8);
+        int drawn = frameFilter | (static_cast<int>(shownScale * 100.0f + 0.5f) << 8);
         drawnFilter.store(drawn);
     }
     if (cursorVisible)
@@ -1431,12 +1435,16 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
     // the windows through the automatic filter (one pass: the same draw that puts them on the screen); the cursor, and a container set to the nearest filter, stay as they are
     if (isFromWindow && frameFilter < 0)
         frameFilter = 0;
+    if (isFromWindow && !drawingScene && width > 0 && height > 0) {
+        float w = std::abs(xform[0]) * filterScale / width;
+        float h = std::abs(xform[3]) * filterScale / height;
+        frameScale = std::max(frameScale, std::max(w, h));
+    }
     const int chosen = resolvedUpscaler();
     if (isFromWindow && !drawingScene && textureFilter != TextureFilter::Nearest && width > 0 && height > 0
             && filterChoice.kind == AutoFilter::Kind::Upscale && chosen == 2
-            && upscaleQuality.load() != 0
             && fsrEasuShader != nullptr && fsrEasuShader->isValid()
-            && (fsrSharpness.load() >= 0.999f || (fsrRcasShader != nullptr && fsrRcasShader->isValid()))) {
+            && (upscaleQuality.load() == 0 || fsrSharpness.load() >= 0.999f || (fsrRcasShader != nullptr && fsrRcasShader->isValid()))) {
         if (renderFsr(texture, length, xform, swapColors, width, height))
             return;
     }
@@ -1444,8 +1452,6 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
     if (isFromWindow && !drawingScene && textureFilter != TextureFilter::Nearest && width > 0 && height > 0) {
         if (filterChoice.kind == AutoFilter::Kind::Upscale) {
             if (chosen == 3)
-                filter = nullptr;
-            else if (upscaleQuality.load() == 0)
                 filter = nullptr;
             else if (chosen == 2 && upscaleQuality.load() == 1)
                 filter = gradeNow && gradedFsrRcasShader && gradedFsrRcasShader->isValid() ? static_cast<Shader *>(gradedFsrRcasShader) : fsrRcasShader;
@@ -1462,7 +1468,8 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
     
     if (filter != nullptr) {
         bool isNis = filter == nisShader || filter == gradedNisShader;
-        frameFilter = isNis ? 3 : static_cast<int>(filterChoice.kind);
+        bool isFsr = filter == fsrRcasShader || filter == gradedFsrRcasShader;
+        frameFilter = isNis ? 3 : isFsr ? 4 : (filter == gsrShader || filter == gradedGsrShader) ? 1 : 2;
         drawShader->disable();
         filter->use();
         if (filter == gradedGsrShader || filter == gradedNisShader || filter == gradedRcasShader || filter == gradedFsrRcasShader)
@@ -1483,7 +1490,7 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
         else if (isNis) {
             glUniform4f(filter->getUniformLoc("ViewportInfo"), 1.0f / width, 1.0f / height, (float) width, (float) height);
             glUniform1f(filter->getUniformLoc("sharpness"), nisSharpness.load());
-            glUniform1i(filter->getUniformLoc("quality"), upscaleQuality.load());
+            glUniform1i(filter->getUniformLoc("quality"), upscaleQuality.load() == 0 ? 1 : 2);
             NisShader *ns = filter == gradedNisShader ? gradedNisShader : nisShader;
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, ns->coefficientTexture());

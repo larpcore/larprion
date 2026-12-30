@@ -646,7 +646,7 @@ private fun QualityChoices(selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         choices.forEach { (value, label) -> Pick(label, selected == value, Modifier.weight(1f)) { onSelect(value) } }
     }
-    Text("Fast uses regular linear scaling. Balanced uses a lighter NIS filter or a soft FSR RCAS pass. Quality uses full NIS or FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+    Text("Fast uses the lightest real upscaler pass (light NIS, FSR EASU only, or GSR). Balanced uses light NIS or a soft FSR RCAS pass. Quality uses full NIS or FSR RCAS.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

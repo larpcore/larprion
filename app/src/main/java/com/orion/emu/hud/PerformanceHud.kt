@@ -579,7 +579,7 @@ class PerformanceHud(context: Context) : View(context) {
                 2 -> "Sharpen $times"
                 3 -> "NIS $times"
                 4 -> "FSR $times"
-                else -> if (state shr 8 == 0) "–" else "off $times"
+                else -> if (state shr 8 == 0) "–" else "linear $times"
             }
         }
 
