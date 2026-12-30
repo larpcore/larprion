@@ -175,6 +175,12 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
             top = safe.calculateTopPadding() + 12.dp,
             bottom = safe.calculateBottomPadding() + PadRoom + if (landscape) 16.dp else if (screen.tiny) 84.dp else 100.dp,
         )
+        val pagePadding = PaddingValues(
+            start = safe.calculateStartPadding(direction) + screen.gutter,
+            end = safe.calculateEndPadding(direction) + screen.gutter,
+            top = safe.calculateTopPadding() + 12.dp,
+            bottom = safe.calculateBottomPadding() + PadRoom + if (landscape) 16.dp else if (screen.tiny) 84.dp else 100.dp,
+        )
 
         BackHandler(model.stack.size > 1 || model.tab != 0) {
             if (model.stack.size > 1) model.back() else model.tab = 0
@@ -222,6 +228,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                         Screen.Containers -> ContainersScreen(model, host, landscape)
                         Screen.Components -> ComponentsScreen(model, host)
                         Screen.Updates -> UpdatesScreen(model, host)
+                        Screen.ModsCatalog -> ModsCatalogScreen(model, pagePadding)
                         Screen.Preferences -> PreferencesScreen(model, host)
                         Screen.ThemeSettings -> ThemeSettingsScreen(model, host)
                         is Screen.Layout -> LayoutScreen(model, page.id)
