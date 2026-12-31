@@ -193,6 +193,7 @@ static void networkThreadLoop() {
 	            			swapchain->acquireCv.notify_all();
 	            			swapchain->destroyCv.notify_all();
 	            		}
+	                	break;
 	            	}
 	            	case DisplayXCodes::DESTROY_SWAPCHAIN_COMPLETE:
 	            	{
@@ -214,6 +215,7 @@ static void networkThreadLoop() {
 							swapchain->pendingDestruction = false;
 							swapchain->destroyCv.notify_all();
 	            		}
+	                	break;
 	            	}
 	            	default:
 	            		break;            
@@ -1421,7 +1423,11 @@ DisplayX_AcquireNextImageKHR(VkDevice device,
 
 		if (fake_swapchain->presentMode == VK_PRESENT_MODE_FIFO_KHR) {
 			if (timeout == UINT64_MAX) {
-				fake_swapchain->acquireCv.wait(lock, [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
+				auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::seconds(5), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
+				if (!status) {
+					Logger::log("error", "vkAcquireNextImageKHR timed out after 5s");
+					return VK_TIMEOUT;
+				}
 			}
 			else {
 				auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
@@ -1481,7 +1487,11 @@ DisplayX_AcquireNextImage2KHR(VkDevice device,
         	auto timeout = pAcquireInfo->timeout;
         	
         	if (timeout == UINT64_MAX) {
-            	fake_swapchain->acquireCv.wait(lock, [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
+            	auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::seconds(5), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
+            	if (!status) {
+                	Logger::log("error", "vkAcquireNextImage2KHR timed out after 5s");
+                	return VK_TIMEOUT;
+            	}
         	}
         	else {
             	auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
@@ -1719,7 +1729,11 @@ DisplayX_WaitForPresentKHR(VkDevice device,
 	unique_lock lock(fake_swapchain->presentMtx);
 	
 	if (timeout == UINT64_MAX) {
-		fake_swapchain->presentCv.wait(lock, [&] { return !fake_swapchain->valid || fake_swapchain->presentId >= presentId; });
+		auto status = fake_swapchain->presentCv.wait_for(lock, std::chrono::seconds(5), [&] { return !fake_swapchain->valid || fake_swapchain->presentId >= presentId; });
+		if (!status) {
+			Logger::log("error", "vkWaitForPresentKHR timed out after 5s");
+			return VK_TIMEOUT;
+		}
 	}
 	else {
 		auto status = fake_swapchain->presentCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] { return !fake_swapchain->valid || fake_swapchain->presentId >= presentId; });
