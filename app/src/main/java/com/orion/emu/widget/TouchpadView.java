@@ -56,6 +56,60 @@ public class TouchpadView extends View {
     private float resolutionScale;
     private static final int UPDATE_FORM_DELAYED_TIME = 50;
 
+    // External mice fire far more moves than a screen can show, and every one of them took the
+    // X server's locks and woke the render thread. One move is held here and delivered once per
+    // display frame instead; moving-by-delta adds the deltas up, so nothing is lost.
+    private static final byte MOVE_NONE = 0;
+    private static final byte MOVE_ABSOLUTE = 1;       // the X server pointer goes to a place
+    private static final byte MOVE_WINHANDLER_POS = 2; // relative mode, told by where the mouse is
+    private static final byte MOVE_DELTA = 3;          // relative mode, told by how far it moved
+    private static final byte MOVE_WINHANDLER_DELTA = 4; // relative mode through the winHandler, by how far
+    private final android.view.Choreographer choreographer = android.view.Choreographer.getInstance();
+    private byte pendingKind = MOVE_NONE;
+    private boolean movePending = false;
+    private float pendingX, pendingY;
+    private int pendingDeltaX, pendingDeltaY;
+
+    private void offerMove(byte kind, float x, float y, int dx, int dy) {
+        if (kind == MOVE_DELTA || kind == MOVE_WINHANDLER_DELTA) {
+            pendingDeltaX += dx;
+            pendingDeltaY += dy;
+        } else {
+            pendingX = x;
+            pendingY = y;
+        }
+        pendingKind = kind;
+        scheduleMove();
+    }
+
+    private void scheduleMove() {
+        if (movePending) return;
+        movePending = true;
+        choreographer.postFrameCallback(this::flushMove);
+    }
+
+    private void flushMove(long frameTimeNanos) {
+        movePending = false;
+        switch (pendingKind) {
+            case MOVE_ABSOLUTE -> xServer.injectPointerMove((int) pendingX, (int) pendingY);
+            case MOVE_WINHANDLER_POS -> xServer.getWinHandler().mouseEvent(com.orion.emu.winhandler.MouseEventFlags.MOVE, (int) pendingX, (int) pendingY, 0);
+            case MOVE_DELTA -> xServer.injectPointerMoveDelta(pendingDeltaX, pendingDeltaY);
+            case MOVE_WINHANDLER_DELTA -> xServer.getWinHandler().mouseEvent(com.orion.emu.winhandler.MouseEventFlags.MOVE, pendingDeltaX, pendingDeltaY, 0);
+        }
+        pendingKind = MOVE_NONE;
+        pendingDeltaX = 0;
+        pendingDeltaY = 0;
+    }
+
+    /** A click or the wheel must not land before the move that came before it. */
+    private void flushMoveNow() {
+        if (movePending) {
+            choreographer.removeFrameCallback(this::flushMove);
+            flushMove(0);
+        }
+    }
+
+
     private Handler timeoutHandler; // Reference to the activity's timeout handler
     private Runnable hideControlsRunnable; // Runnable to hide the controls
 
@@ -471,11 +525,9 @@ public class TouchpadView extends View {
                 if (System.currentTimeMillis() - finger1.touchTime > CLICK_DELAYED_TIME)
                     xServer.injectPointerMove(finger1.x, finger1.y);
             }
-            else if (xServer.isRelativeMouseMovement()) {
-                WinHandler winHandler = xServer.getWinHandler();
-                winHandler.mouseEvent(MouseEventFlags.MOVE, dx, dy, 0);
-            }
-            else xServer.injectPointerMoveDelta(dx, dy);
+            else if (xServer.isRelativeMouseMovement())
+                offerMove(MOVE_WINHANDLER_DELTA, 0, 0, dx, dy);
+            else offerMove(MOVE_DELTA, 0, 0, dx, dy);
         }
     }
 
@@ -582,6 +634,7 @@ public class TouchpadView extends View {
             int actionButton = event.getActionButton();
             switch (event.getAction()) {
                 case MotionEvent.ACTION_BUTTON_PRESS:
+                    flushMoveNow();
                     if (actionButton == MotionEvent.BUTTON_PRIMARY) {
                         if (xServer.isRelativeMouseMovement())
                             xServer.getWinHandler().mouseEvent(MouseEventFlags.LEFTDOWN, 0, 0, 0);
@@ -601,6 +654,7 @@ public class TouchpadView extends View {
                     handled = true;
                     break;
                 case MotionEvent.ACTION_BUTTON_RELEASE:
+                    flushMoveNow();
                     if (actionButton == MotionEvent.BUTTON_PRIMARY) {
                         if (xServer.isRelativeMouseMovement())
                             xServer.getWinHandler().mouseEvent(MouseEventFlags.LEFTUP, 0, 0, 0);
@@ -623,9 +677,9 @@ public class TouchpadView extends View {
                 case MotionEvent.ACTION_HOVER_MOVE:
                     float[] transformedPoint = XForm.transformPoint(xform, event.getX(), event.getY());
                     if (xServer.isRelativeMouseMovement())
-                        xServer.getWinHandler().mouseEvent(MouseEventFlags.MOVE, (int)transformedPoint[0], (int)transformedPoint[1], 0);
-                    else
-                        xServer.injectPointerMove((int)transformedPoint[0], (int)transformedPoint[1]);
+                        offerMove(MOVE_WINHANDLER_POS, transformedPoint[0], transformedPoint[1], 0, 0);
+                    else if (transformedPoint[0] != pendingX || transformedPoint[1] != pendingY || pendingKind != MOVE_ABSOLUTE)
+                        offerMove(MOVE_ABSOLUTE, transformedPoint[0], transformedPoint[1], 0, 0);
                     handled = true;
                     break;
                 case MotionEvent.ACTION_SCROLL:

@@ -16,6 +16,8 @@ public class Keyboard {
     public final int[] keysyms = new int[KEYS_COUNT];
     private final Bitmask modifiersMask = new Bitmask();
     private final XKeycode[] keycodeMap = createKeycodeMap();
+    private final ArraySet<Integer> shiftForcedKeys = new ArraySet<>(); // keys for which the map pressed Shift itself
+    private boolean physicalShiftLDown, physicalShiftRDown; // real Shift keys seen and not yet released
     private final ArraySet<Byte> pressedKeys = new ArraySet<>();
     private final ArrayList<OnKeyboardListener> onKeyboardListeners = new ArrayList<>();
     private final XServer xServer;
@@ -94,11 +96,21 @@ public class Keyboard {
     }
 
     public boolean onKeyEvent(KeyEvent event) {
-        if (ExternalController.isGameController(event.getDevice())) return false;
+        // A keyboard that also reports a gamepad must not lose its keyboard events.
+        if (!event.isFromSource(android.view.InputDevice.SOURCE_KEYBOARD)
+                && ExternalController.isGameController(event.getDevice())) return false;
 
         int action = event.getAction();
         int keyCode = event.getKeyCode();
         if (keyCode < 0 || keyCode >= keycodeMap.length) return false; // Ignore unmapped key codes
+        if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) {
+            boolean left = keyCode == KeyEvent.KEYCODE_SHIFT_LEFT;
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (left) physicalShiftLDown = true; else physicalShiftRDown = true;
+            } else if (action == KeyEvent.ACTION_UP) {
+                if (left) physicalShiftLDown = false; else physicalShiftRDown = false;
+            }
+        }
 
         if (keyCode == KeyEvent.KEYCODE_TAB || keyCode == KeyEvent.KEYCODE_ESCAPE) {
             if (action == KeyEvent.ACTION_DOWN) {
@@ -113,11 +125,28 @@ public class Keyboard {
             if (xKeycode == null) return false;
 
             if (action == KeyEvent.ACTION_DOWN) {
-                boolean shiftPressed = event.isShiftPressed() || keyCode == KeyEvent.KEYCODE_AT || keyCode == KeyEvent.KEYCODE_STAR || keyCode == KeyEvent.KEYCODE_POUND || keyCode == KeyEvent.KEYCODE_PLUS;
-                if (shiftPressed) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
-                xServer.injectKeyPress(xKeycode, xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0);
+                // A synthetic Shift is needed only when the event asks for one but no Shift key
+                // has actually been pressed. It is released with the last key that needed it, and
+                // never while the player is still holding a real Shift.
+                boolean alreadyForced = shiftForcedKeys.contains(keyCode);
+                boolean shiftDown = pressedKeys.contains(XKeycode.KEY_SHIFT_L.id)
+                        || pressedKeys.contains(XKeycode.KEY_SHIFT_R.id);
+                boolean needsShift = keyCode == KeyEvent.KEYCODE_AT || keyCode == KeyEvent.KEYCODE_STAR
+                        || keyCode == KeyEvent.KEYCODE_POUND || keyCode == KeyEvent.KEYCODE_PLUS;
+                boolean forceShift = !alreadyForced && !shiftDown
+                        && keyCode != KeyEvent.KEYCODE_SHIFT_LEFT && keyCode != KeyEvent.KEYCODE_SHIFT_RIGHT
+                        && (needsShift || event.isShiftPressed());
+                int keysym = xKeycode == XKeycode.KEY_ENTER || xKeycode == XKeycode.KEY_KP_ENTER
+                        ? 0 : event.getUnicodeChar();
+                if (forceShift) {
+                    shiftForcedKeys.add(keyCode);
+                    xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+                }
+                xServer.injectKeyPress(xKeycode, keysym);
             } else if (action == KeyEvent.ACTION_UP) {
-                xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
+                boolean wasForced = shiftForcedKeys.remove(keyCode);
+                if (wasForced && shiftForcedKeys.isEmpty() && !physicalShiftLDown && !physicalShiftRDown)
+                    xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
                 xServer.injectKeyRelease(xKeycode);
             }
         }
@@ -199,6 +228,12 @@ public class Keyboard {
         keycodeMap[KeyEvent.KEYCODE_SLASH] = XKeycode.KEY_SLASH;
         keycodeMap[KeyEvent.KEYCODE_AT] = XKeycode.KEY_2;
         keycodeMap[KeyEvent.KEYCODE_BACKSLASH] = XKeycode.KEY_BACKSLASH;
+        keycodeMap[KeyEvent.KEYCODE_NUMPAD_ENTER] = XKeycode.KEY_KP_ENTER;
+        keycodeMap[KeyEvent.KEYCODE_NUMPAD_EQUALS] = XKeycode.KEY_KP_EQUALS;
+        keycodeMap[KeyEvent.KEYCODE_SCROLL_LOCK] = XKeycode.KEY_SCROLL_LOCK;
+        keycodeMap[KeyEvent.KEYCODE_BREAK] = XKeycode.KEY_PAUSE;
+        keycodeMap[KeyEvent.KEYCODE_NUMPAD_COMMA] = XKeycode.KEY_KP_DEL;
+        keycodeMap[KeyEvent.KEYCODE_SYSRQ] = XKeycode.KEY_PRTSCN;
         keycodeMap[KeyEvent.KEYCODE_NUMPAD_DIVIDE] = XKeycode.KEY_KP_DIVIDE;
         keycodeMap[KeyEvent.KEYCODE_NUMPAD_MULTIPLY] = XKeycode.KEY_KP_MULTIPLY;
         keycodeMap[KeyEvent.KEYCODE_NUMPAD_SUBTRACT] = XKeycode.KEY_KP_SUBTRACT;
@@ -316,6 +351,11 @@ public class Keyboard {
         keyboard.setKeysyms(XKeycode.KEY_KP_8.id, 65464, 65431);
         keyboard.setKeysyms(XKeycode.KEY_KP_9.id, 65465, 65465);
         keyboard.setKeysyms(XKeycode.KEY_KP_DEL.id, 65439, 0);
+        keyboard.setKeysyms(XKeycode.KEY_KP_ENTER.id, 65421, 65421);
+        keyboard.setKeysyms(XKeycode.KEY_KP_EQUALS.id, 65469, 65469);
+        keyboard.setKeysyms(XKeycode.KEY_SCROLL_LOCK.id, 65300, 65300);
+        keyboard.setKeysyms(XKeycode.KEY_PAUSE.id, 65299, 65299);
+        keyboard.setKeysyms(XKeycode.KEY_PRTSCN.id, 65377, 65377);
         keyboard.setKeysyms(XKeycode.KEY_F1.id, 65470, 0);
         keyboard.setKeysyms(XKeycode.KEY_F2.id, 65471, 0);
         keyboard.setKeysyms(XKeycode.KEY_F3.id, 65472, 0);

@@ -102,6 +102,8 @@ public enum XKeycode {
     KEY_NEXT(117),
     KEY_INSERT(118),
     KEY_DEL(119),
+    KEY_KP_EQUALS(125),
+    KEY_PAUSE(127),
     KEY_MAX(KEY_DEL.id);
     public final byte id;
 

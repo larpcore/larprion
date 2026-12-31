@@ -215,27 +215,47 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
 
     /** A controller's button while the menu is up; true when it is dealt with here. */
     fun padKey(event: KeyEvent): Boolean {
-        if (!Pad.isPadKey(event)) return false
-        if (event.action == KeyEvent.ACTION_DOWN) Pad.active = true
+        // a keyboard steers the menu too: its arrows, Enter and Esc mean the same as the pad's
+        val translated = translateKeyboard(event)
+        if (!Pad.isPadKey(translated)) return false
+        if (translated.action == KeyEvent.ACTION_DOWN) Pad.active = true
         // with nothing focused, the first press only shows where the focus starts
         val scope = menuPad.page
-        if (scope != null && !scope.focused && Pad.steers(event.keyCode)) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) scope.enter()
+        if (scope != null && !scope.focused && Pad.steers(translated.keyCode)) {
+            if (translated.action == KeyEvent.ACTION_DOWN && translated.repeatCount == 0) scope.enter()
             return true
         }
         // Select and Start do nothing here by themselves: Android would take an unused Start for a press of what has the
         // focus, and the two held together are on their way to closing the menu
-        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT || event.keyCode == KeyEvent.KEYCODE_BUTTON_START) return true
-        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_A) return false
+        if (translated.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT || translated.keyCode == KeyEvent.KEYCODE_BUTTON_START) return true
+        if (translated.keyCode != KeyEvent.KEYCODE_BUTTON_A) return false
         // Handed on as the centre of the cross. Android would make that of an unused A itself, but takes it back as soon
         // as the button repeats, and holding the button is how one leaves the game.
         view.dispatchKeyEvent(
             KeyEvent(
-                event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount,
-                event.metaState, event.deviceId, event.scanCode, event.flags, event.source,
+                translated.downTime, translated.eventTime, translated.action, KeyEvent.KEYCODE_DPAD_CENTER, translated.repeatCount,
+                translated.metaState, translated.deviceId, translated.scanCode, translated.flags, translated.source,
             ),
         )
         return true
+
+    }
+
+    /** A keyboard's arrows, Enter and Esc stand in for the pad's cross and B, so the menu answers both the same. */
+    private fun translateKeyboard(event: KeyEvent): KeyEvent {
+        if (!event.isFromSource(android.view.InputDevice.SOURCE_KEYBOARD)) return event
+        val code = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER -> event.keyCode
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> KeyEvent.KEYCODE_DPAD_CENTER
+            KeyEvent.KEYCODE_ESCAPE -> KeyEvent.KEYCODE_BUTTON_B
+            else -> return event
+        }
+        return KeyEvent(
+            event.downTime, event.eventTime, event.action, code, event.repeatCount,
+            event.metaState, event.deviceId, event.scanCode, event.flags,
+            android.view.InputDevice.SOURCE_GAMEPAD,
+        )
     }
 
     /** Shows an achievement as it unlocks; one at a time, and no touch is taken from the game. */

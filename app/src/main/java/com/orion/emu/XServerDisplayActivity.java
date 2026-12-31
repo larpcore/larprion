@@ -263,6 +263,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private short taskAffinityMask = 0;
     private short taskAffinityMaskWoW64 = 0;
     private boolean cursorLock; // Flag to track if pointer capture was requested
+    private float virtualCursorX = Float.NaN, virtualCursorY = Float.NaN; // where a captured mouse has put the pointer in absolute mode
     private final float[] xform = XForm.getInstance();
     private ContentsManager contentsManager;
     private MidiHandler midiHandler;
@@ -895,10 +896,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 int stepX = (int) transformedPoint[0], stepY = (int) transformedPoint[1];
                 mouseCarryX = transformedPoint[0] - stepX;
                 mouseCarryY = transformedPoint[1] - stepY;
-                if (xServer.isRelativeMouseMovement())
+                if (xServer.isRelativeMouseMovement()) {
                     xServer.getWinHandler().mouseMoveRelative(stepX, stepY);
-                else
+                } else {
+                    // the raw event reaches games that read raw input; the pointer itself moves for the
+                    // rest, chasing a virtual cursor that stays inside the screen
+                    if (Float.isNaN(virtualCursorX)) {
+                        virtualCursorX = xServer.screenInfo.width / 2f;
+                        virtualCursorY = xServer.screenInfo.height / 2f;
+                    }
+                    virtualCursorX = Math.max(0, Math.min(xServer.screenInfo.width - 1, virtualCursorX + stepX));
+                    virtualCursorY = Math.max(0, Math.min(xServer.screenInfo.height - 1, virtualCursorY + stepY));
                     xServer.injectPointerMoveDelta(stepX, stepY);
+                    xServer.setPointerPositionOnly((int) virtualCursorX, (int) virtualCursorY);
+                }
                 handled = true;
                 break;
             case MotionEvent.ACTION_SCROLL:
@@ -2137,8 +2148,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public void menuOpened() {
         menuUp = true;
-        // the game holds still while its menu is up: its threads starve the menu's own drawing
-        if (!isPaused) setPaused(true);
+        // the touchpad and the controls hide the pointer; the menu needs one to click with
+        inputControlsView.setPointerIcon(null);
+        touchpadView.setPointerIcon(null);
         applyFrameGenPause();
         if (inputControlsView != null) inputControlsView.releaseHeld();
         if (touchpadView != null) touchpadView.releaseGestures();
@@ -2150,11 +2162,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     public void menuClosed() {
         menuUp = false;
         applyFrameGenPause();
-        // the game does not stay frozen behind a menu that is gone
-        setPaused(false);
+        // back to the hidden pointer the touchpad and the controls use
+        inputControlsView.setPointerIcon(PointerIcon.load(getResources(), R.drawable.hidden_pointer_arrow));
+        touchpadView.setPointerIcon(PointerIcon.load(getResources(), R.drawable.hidden_pointer_arrow));
         if (touchpadView != null) {
             touchpadView.requestFocus();
             if (cursorLock) touchpadView.requestPointerCapture();
+            virtualCursorX = Float.NaN;
+            virtualCursorY = Float.NaN;
         }
     }
 
@@ -2852,14 +2867,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             }
         }
 
-        // Pass the event to the super method to ensure system-level handling
-        boolean handledBySuper = super.dispatchGenericMotionEvent(event);
-        if (!handledBySuper) {
-            //Log.d("XServerDisplayActivity", "Event not handled by super");
-        }
-
-        // Combine the results: any handler consuming the event indicates it was handled
-        return handledByWinHandler || handledByTouchpadView || handledBySuper;
+        // the super call only matters for what is left over; a handled move skips it, and the
+        // work it does for nothing showed up in heavy games
+        if (handledByWinHandler || handledByTouchpadView) return true;
+        return super.dispatchGenericMotionEvent(event);
     }
 
 
