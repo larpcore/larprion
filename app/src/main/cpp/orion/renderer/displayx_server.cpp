@@ -61,6 +61,7 @@ struct Swapchain {
 std::mutex lock;
 std::condition_variable swappedCv;
 std::atomic<uint64_t> swapCounter{0};
+std::atomic<uint64_t> presentCounter{0};
 std::atomic<bool> running{false};
 std::map<uint64_t, std::shared_ptr<Swapchain>> swapchains;
 
@@ -205,6 +206,9 @@ void dispatchLoop() {
         }
         Image &image = swapchain->images[frame.index];
         int drawableId = DISPLAYX_DRAWABLE_BASE + ((frame.swapId << 8) | static_cast<int>(frame.index));
+        // snapshot before requestRenderer() inside displayxTouchContent/SetContent so a fast
+        // swap that finishes before wait_for() is still observed instead of stalling 500ms
+        uint64_t seen = swapCounter.load();
         bool shown = false;
         if (image.drawable)
             shown = renderer->displayxTouchContent(swapchain->window, drawableId);
@@ -222,11 +226,13 @@ void dispatchLoop() {
             if (renderer->displayxSetContent(swapchain->window, drawableId, drawable.get())) {
                 image.drawable = drawable.release();
                 shown = true;
+            } else {
+                DX_LOGE("displayxSetContent failed for swapchain %u window %u image %u",
+                        frame.swapId, swapchain->window, frame.index);
             }
         }
         std::vector<uint32_t> released = dropped;
         if (shown) {
-            uint64_t seen = swapCounter.load();
             {
                 std::unique_lock<std::mutex> guard(lock);
                 // bounded, like the fence: a renderer that stopped swapping (paused surface,
@@ -234,7 +240,10 @@ void dispatchLoop() {
                 if (!swappedCv.wait_for(guard, std::chrono::milliseconds(500),
                                         [&] { return swapCounter.load() != seen || !running.load(); })
                         && running.load())
-                    DX_LOGE("no swap within 500ms of presenting swapchain %u", frame.swapId);
+                    DX_LOGE("no swap within 500ms of presenting swapchain %u (presents=%llu swaps=%llu)",
+                            frame.swapId,
+                            static_cast<unsigned long long>(presentCounter.load()),
+                            static_cast<unsigned long long>(seen));
             }
             if (swapchain->lastPresented >= 0 && swapchain->lastPresented != static_cast<int32_t>(frame.index))
                 released.push_back(static_cast<uint32_t>(swapchain->lastPresented));
@@ -298,6 +307,7 @@ void handleClient(int fd) {
                 memcpy(&queued.presentId, buf + 9, 8);
                 queued.fenceFd = fenceFd;
                 queued.clientFd = fd;
+                presentCounter.fetch_add(1);
                 {
                     std::lock_guard<std::mutex> guard(lock);
                     presentQueue.push_back(queued);
