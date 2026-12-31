@@ -1469,13 +1469,16 @@ void EGLRenderer::renderDrawable(GLTexture *texture, int length, float xform[], 
             if (chosen == 3)
                 filter = nullptr;
             else if (chosen == 2 && upscaleQuality.load() <= 1)
-                filter = gradeNow && gradedFsrRcasShader && gradedFsrRcasShader->isValid() ? static_cast<Shader *>(gradedFsrRcasShader) : fsrRcasShader;
-            else if (chosen == 1 && nisShader != nullptr)
-                filter = gradeNow && gradedNisShader && gradedNisShader->isValid() ? static_cast<Shader *>(gradedNisShader) : nisShader;
+                filter = gradeNow && gradedFsrRcasShader && gradedFsrRcasShader->isValid() ? static_cast<Shader *>(gradedFsrRcasShader)
+                    : (fsrRcasShader != nullptr && fsrRcasShader->isValid() ? fsrRcasShader : nullptr);
+            else if (chosen == 1)
+                filter = gradeNow && gradedNisShader && gradedNisShader->isValid() ? static_cast<Shader *>(gradedNisShader)
+                    : (nisShader != nullptr && nisShader->isValid() ? nisShader : nullptr);
             else if (chosen == 2)
                 filter = nullptr;
-            else
-                filter = gradeNow && gradedGsrShader && gradedGsrShader->isValid() ? static_cast<Shader *>(gradedGsrShader) : gsrShader;
+            else if (chosen == 0)
+                filter = gradeNow && gradedGsrShader && gradedGsrShader->isValid() ? static_cast<Shader *>(gradedGsrShader)
+                    : (gsrShader != nullptr && gsrShader->isValid() ? gsrShader : nullptr);
         }
         else if (filterChoice.kind == AutoFilter::Kind::Sharpen && chosen != 3 && autoSharpen.load())
             filter = gradeNow && gradedRcasShader && gradedRcasShader->isValid() ? static_cast<Shader *>(gradedRcasShader) : rcasShader;

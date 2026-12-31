@@ -514,7 +514,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeSetUpscaler(JNIEnv *env, jobject thiz, jint upscaler, jfloat nisSharpness, jfloat fsrSharpness, jfloat gsrSharpness, jboolean autoSharpen, jint upscaleQuality) {
     (void) env;
     (void) thiz;
-    renderer.upscaler = upscaler == 1 ? 1 : upscaler == 2 ? 2 : upscaler == 3 ? 3 : upscaler == 4 ? 4 : 0;
+    renderer.upscaler = upscaler == 1 ? 1 : upscaler == 2 ? 2 : upscaler == 4 ? 4 : 3;
     renderer.nisSharpness = std::min(std::max(nisSharpness, 0.0f), 1.0f);
     renderer.fsrSharpness = std::min(std::max(fsrSharpness, 0.0f), 1.0f);
     renderer.gsrSharpness = std::min(std::max(gsrSharpness, 0.5f), 1.5f);

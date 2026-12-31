@@ -301,11 +301,11 @@ class EGLRenderer {
         std::atomic<int> drawnFilter { 0 };
         // the upscaler the player chose for windows shown larger than they are: 0 Snapdragon GSR 1, 1 NVIDIA NIS, 2 AMD FSR 1, 3 off, 4 auto;
         // NIS sharpness 0..1, FSR RCAS sharpness in stops 0..1 (1 = no RCAS), GSR edge sharpness scale 0.5..1.5; autoSharpen near 1x
-        std::atomic<int> upscaler{0};
+        std::atomic<int> upscaler{3};
         std::atomic<float> nisSharpness{0.25f};
         std::atomic<float> fsrSharpness{0.2f};
         std::atomic<float> gsrSharpness{1.0f};
-        std::atomic<int> upscaleQuality{2}; // 0 fast, 1 balanced, 2 quality; NIS tap count / FSR RCAS pass
+        std::atomic<int> upscaleQuality{0}; // 0 fast, 1 balanced, 2 quality; NIS tap count / FSR RCAS pass
         std::atomic_bool autoSharpen{true};
 
         // frame generation: switched and set from the UI (any thread), counted on the render thread

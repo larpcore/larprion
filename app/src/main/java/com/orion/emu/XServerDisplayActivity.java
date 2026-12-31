@@ -1691,11 +1691,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private int colorStrength = ColorPresets.DEFAULT_STRENGTH;
     private int fpsLimit = 0;
     private int fpsLimitChoice = 60;
-    private int upscaler = 0;
+    private int upscaler = 3;
     private int nisSharpness = 25;
     private int fsrSharpness = 20;
     private int gsrSharpness = 100;
-    private int upscaleQuality = 2;
+    private int upscaleQuality = 0;
     private boolean autoSharpen = true;
     private com.orion.emu.ingame.FrameGenSettings frameGen = new com.orion.emu.ingame.FrameGenSettings(false, 0, 4, 60, false);
 
