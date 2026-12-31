@@ -48,6 +48,7 @@ import com.orion.emu.core.Packs
 import com.orion.emu.i18n.Text
 import com.orion.emu.library.DosPaths
 import com.orion.emu.library.Packages
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,7 +89,7 @@ private fun underAny(file: File, roots: List<File>): Boolean {
 }
 
 /** What a file can be here, beyond a plain file; the first word goes on its row. */
-private enum class FileKind { RUN, DRIVER, PACKAGE, PACK, ARCHIVE, PLAIN }
+private enum class FileKind { RUN, DRIVER, PACKAGE, PACK, ARCHIVE, PLAIN, WRAPPER_ZIP, PACK_ZIP }
 
 private fun kindOf(file: File): FileKind = when {
     file.extension.equals("zip", true) -> FileKind.DRIVER
@@ -120,6 +121,104 @@ private suspend fun installPack(host: Host, file: File): Boolean = withContext(D
     target.parentFile?.mkdirs()
     file.copyTo(target, overwrite = true)
     true
+}
+
+/** What looking inside a .zip found: its entries, and the installer it really is. */
+private class ZipScan(
+    val kind: FileKind,
+    val entries: Int,
+    val total: Long,
+    val libraryName: String? = null,
+    val librarySize: Long = 0,
+    val innerPack: String? = null,
+    val innerEntry: String? = null,
+    val metaName: String? = null,
+    val metaVersion: String? = null,
+    val driverLibs: Int = 0,
+    val alreadyInstalled: Boolean = false,
+)
+
+/** Names the pack a wrapper .zip lands under, from the name it was downloaded with. */
+private fun wrapperZipPackId(zipName: String): String {
+    val stem = zipName.substringBeforeLast('.').lowercase().replace(Regex("[^a-z0-9._-]"), "-")
+    val id = when {
+        stem.startsWith("wrapper-") -> stem
+        stem.startsWith("libvulkan_wrapper") -> "wrapper-" + stem.removePrefix("libvulkan_wrapper").trim('_', '-').ifEmpty { "custom" }
+        stem == "wrapper" -> "wrapper-custom"
+        else -> "wrapper-$stem"
+    }
+    return "graphics_driver/$id.zip"
+}
+
+/** Looks inside a .zip: a wrapper library, a pack in a zip, or a phone GPU driver, with what each holds. */
+private suspend fun scanZip(host: Host, file: File): ZipScan = withContext(Dispatchers.IO) {
+    var library: java.util.zip.ZipEntry? = null
+    var inner: java.util.zip.ZipEntry? = null
+    var meta: java.util.zip.ZipEntry? = null
+    var driverLibs = 0
+    var total = 0L
+    ZipFile(file).use { zip ->
+        val all = zip.entries().toList()
+        for (entry in all) {
+            total += entry.size.coerceAtLeast(0)
+            val base = entry.name.substringAfterLast('/').lowercase()
+            if (base == "libvulkan_wrapper.so") library = entry
+            if (base.endsWith(".tzst") && (inner == null || base.startsWith("wrapper-"))) inner = entry
+            if (base == "meta.json" && meta == null) meta = entry
+            if (base.endsWith(".so") && base != "libvulkan_wrapper.so" && (base.contains("vulkan") || base.contains("adreno"))) driverLibs++
+        }
+        var metaName: String? = null
+        var metaVersion: String? = null
+        if (meta != null) {
+            val json = runCatching {
+                val buf = ByteArray(65536)
+                val read = zip.getInputStream(meta).use { it.read(buf) }
+                JSONObject(String(buf, 0, maxOf(read, 0), Charsets.UTF_8))
+            }.getOrNull()
+            metaName = json?.optString("name")?.takeIf { it.isNotEmpty() }
+            metaVersion = json?.optString("driverVersion")?.takeIf { it.isNotEmpty() }
+        }
+        val already = metaName != null && runCatching {
+            val manager = AdrenotoolsManager(host.activity)
+            manager.enumarateInstalledDrivers().any { manager.getDriverName(it) == metaName }
+        }.getOrDefault(false)
+        ZipScan(
+            kind = when {
+                library != null -> FileKind.WRAPPER_ZIP
+                inner != null -> FileKind.PACK_ZIP
+                else -> FileKind.DRIVER
+            },
+            entries = all.size,
+            total = total,
+            libraryName = library?.name?.substringAfterLast('/'),
+            librarySize = library?.size?.coerceAtLeast(0) ?: 0,
+            innerPack = inner?.name?.substringAfterLast('/'),
+            innerEntry = inner?.name,
+            metaName = metaName,
+            metaVersion = metaVersion,
+            driverLibs = driverLibs,
+            alreadyInstalled = already,
+        )
+    }
+}
+
+/** Lays a wrapper .zip in the packs folder, under the name its wrapper will be picked by. */
+private suspend fun installWrapperZip(host: Host, file: File): String = withContext(Dispatchers.IO) {
+    val target = Packs.file(host.activity, wrapperZipPackId(file.name))
+    target.parentFile?.mkdirs()
+    file.copyTo(target, overwrite = true)
+    ""
+}
+
+/** Takes the .tzst out of a .zip and lays it in the packs folder, under its own name. */
+private suspend fun installPackInZip(host: Host, file: File, entryName: String): String = withContext(Dispatchers.IO) {
+    ZipFile(file).use { zip ->
+        val entry = zip.getEntry(entryName) ?: return@withContext "That pack is not in the zip"
+        val target = Packs.file(host.activity, packIdOf(entry.name.substringAfterLast('/')))
+        target.parentFile?.mkdirs()
+        zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+    }
+    ""
 }
 
 /** Copies [from] into [to] (folder or not yet existing), whole and safe. */
@@ -200,6 +299,9 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     var renaming by remember { mutableStateOf<File?>(null) }
     var preview by remember { mutableStateOf<File?>(null) }
     var installAsk by remember { mutableStateOf<Pair<FileKind, File>?>(null) }
+    var zipScan by remember { mutableStateOf<ZipScan?>(null) }
+    var packageAsk by remember { mutableStateOf<Packages.Unpacked?>(null) }
+    var packageFile by remember { mutableStateOf<File?>(null) }
     var runAsk by remember { mutableStateOf<File?>(null) }
     var sheetFor by remember { mutableStateOf<File?>(null) }
     var creatingFolder by remember { mutableStateOf(false) }
@@ -222,6 +324,42 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
         current = file?.takeIf { it.isDirectory && underAny(it, locations.map { l -> l.dir }) }
     }
 
+    fun closeInstall() {
+        installAsk = null
+        zipScan = null
+    }
+
+    /** Opens the installer for [file], looking inside a .zip or unpacking a package first so the dialog can say what it holds. */
+    fun askInstall(file: File) {
+        if (busy != null) return
+        when (kindOf(file)) {
+            FileKind.PACKAGE -> {
+                busy = "Reading package…"
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { Packages(host.activity).unpack(Uri.fromFile(file)) }
+                    }
+                    busy = null
+                    result.onSuccess { unpacked -> packageAsk = unpacked; packageFile = file }
+                        .onFailure { message = it.message ?: "That package could not be read" }
+                }
+            }
+            FileKind.DRIVER -> {
+                busy = "Looking inside…"
+                scope.launch {
+                    val scan = withContext(Dispatchers.IO) { runCatching { scanZip(host, file) }.getOrNull() }
+                    busy = null
+                    if (scan != null) {
+                        zipScan = scan
+                        installAsk = scan.kind to file
+                    } else message = "That zip could not be read"
+                }
+            }
+            FileKind.PACK, FileKind.ARCHIVE -> installAsk = kindOf(file) to file
+            else -> {}
+        }
+    }
+
     fun work(what: String, task: suspend () -> String) {
         if (busy != null) return
         busy = what
@@ -234,10 +372,14 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     }
 
     // back leaves a dialog first, then the folder, and only then the screen
-    BackHandler(enabled = sheetFor != null || installAsk != null || runAsk != null || confirmDelete.isNotEmpty() || renaming != null || preview != null || creatingFolder || current != null) {
+    BackHandler(enabled = sheetFor != null || installAsk != null || packageAsk != null || runAsk != null || confirmDelete.isNotEmpty() || renaming != null || preview != null || creatingFolder || current != null) {
         when {
             sheetFor != null -> sheetFor = null
-            installAsk != null -> installAsk = null
+            packageAsk != null -> {
+                packageAsk = null
+                scope.launch { withContext(Dispatchers.IO) { Packages(host.activity).discard() } }
+            }
+            installAsk != null -> closeInstall()
             runAsk != null -> runAsk = null
             confirmDelete.isNotEmpty() -> confirmDelete = emptyList()
             renaming != null -> renaming = null
@@ -287,7 +429,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                                 else -> for (file in shown) FileRow(file,
                                     onTap = {
                                         when (kindOf(file)) {
-                                            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE -> installAsk = kindOf(file) to file
+                                            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> askInstall(file)
                                             FileKind.RUN -> if (file.extension.equals("reg", true)) preview = file else runAsk = file
                                             FileKind.PLAIN -> if (file.isDirectory) go(file) else preview = file
                                         }
@@ -328,35 +470,66 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
             SettingRow("Preview", icon = Icons.Eye, onClick = { sheetFor = null; preview = file })
             if (kind == FileKind.RUN) SettingRow("Run in a container", icon = Icons.Play, onClick = { sheetFor = null; runAsk = file })
             if (kind == FileKind.DRIVER || kind == FileKind.PACKAGE || kind == FileKind.PACK || kind == FileKind.ARCHIVE)
-                SettingRow("Install or extract", icon = Icons.Package, onClick = { sheetFor = null; installAsk = kind to file })
+                SettingRow("Install or extract", icon = Icons.Package, onClick = { sheetFor = null; askInstall(file) })
             SettingRow("Rename", icon = Icons.Pencil, onClick = { sheetFor = null; renaming = file })
             SettingRow("Delete", icon = Icons.Trash, onClick = { sheetFor = null; confirmDelete = listOf(file) })
         }
     }
 
-    installAsk?.let { (kind, file) ->
-        val context = host.activity
-        val driverFound by produceState<Boolean?>(null, file) {
-            value = if (kind != FileKind.DRIVER) null else withContext(Dispatchers.IO) {
-                runCatching {
-                    ZipFile(file).use { zip ->
-                        zip.entries().asSequence().any { e ->
-                            val n = e.name.lowercase()
-                            n.endsWith(".so") && (n.contains("vulkan") || n.contains("adreno"))
-                        }
-                    }
-                }.getOrNull()
+    packageAsk?.let { unpacked ->
+        val profile = unpacked.profile
+        val source = packageFile
+        fun closePackage() {
+            packageAsk = null
+            scope.launch { withContext(Dispatchers.IO) { Packages(host.activity).discard() } }
+        }
+        GlassDialog("Install ${source?.name ?: profile.verName}", { closePackage() }) {
+            SettingRow("Kind", value = profile.type.toString(), icon = Icons.Package, detail = "An Orion package: Wine, Proton, DXVK, Box64, FEXCore and their kind")
+            SettingRow(
+                "Version", value = if (profile.verCode > 0) "${profile.verName} · code ${profile.verCode}" else profile.verName,
+                icon = Icons.Lines,
+            )
+            if (!profile.desc.isNullOrBlank()) SettingRow("About", detail = profile.desc, icon = Icons.Pencil)
+            SettingRow("Files", value = "${profile.fileList?.size ?: 0}", icon = Icons.Folder)
+            if (unpacked.outside.isNotEmpty()) SettingRow(
+                "Writes to", value = "${unpacked.outside.size} place(s)", icon = Icons.Folder,
+                detail = unpacked.outside.take(3).joinToString(", "),
+            )
+            if (source != null) SettingRow(
+                "Size", value = android.text.format.Formatter.formatShortFileSize(host.activity, source.length()),
+                icon = Icons.Memory, detail = source.parent,
+            )
+            ButtonRow {
+                GlassButton("Cancel", onClick = { closePackage() })
+                AccentButton("Install", onClick = {
+                    packageAsk = null
+                    work("Installing ${profile.verName}…", {
+                        val packages = Packages(host.activity)
+                        packages.install(unpacked)
+                        packages.discard()
+                        ""
+                    })
+                })
             }
         }
-        GlassDialog("Install ${file.name}", { installAsk = null }) {
+    }
+
+    installAsk?.let { (kind, file) ->
+        val context = host.activity
+        val scan = zipScan
+        GlassDialog("Install ${file.name}", { closeInstall() }) {
             SettingRow("Kind", value = when (kind) {
                 FileKind.DRIVER -> "Phone GPU driver"
+                FileKind.WRAPPER_ZIP -> "Vulkan wrapper (.zip)"
+                FileKind.PACK_ZIP -> "Orion pack in a zip"
                 FileKind.PACKAGE -> "Orion package"
                 FileKind.PACK -> "Orion pack"
                 FileKind.ARCHIVE -> "Archive"
                 else -> "File"
             }, icon = Icons.Package, detail = when (kind) {
                 FileKind.DRIVER -> "A .zip holding a Turnip, PanVK or other Adreno driver"
+                FileKind.WRAPPER_ZIP -> "A .zip holding libvulkan_wrapper.so, installed as a wrapper pack"
+                FileKind.PACK_ZIP -> "A .zip holding a .tzst pack, taken out and installed"
                 FileKind.PACKAGE -> "A .wcp: Wine, Proton, DXVK, Box64, FEXCore and their kind"
                 FileKind.PACK -> "A .tzst the launchers unpack for the version it names"
                 FileKind.ARCHIVE -> "Extracted into a folder next to it"
@@ -364,21 +537,55 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
             })
             SettingRow("Size", value = android.text.format.Formatter.formatShortFileSize(context, file.length()), icon = Icons.Memory, detail = file.parent)
             when (kind) {
-                FileKind.DRIVER -> when (val found = driverFound) {
-                    null -> SettingRow("Looking inside…", icon = Icons.Search, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) })
-                    true -> SettingRow("A Vulkan driver was found inside", icon = Icons.Check)
-                    else -> SettingRow("No Vulkan driver inside", icon = Icons.Close, detail = "Installing it will do nothing")
+                FileKind.DRIVER -> {
+                    if (scan == null) SettingRow("Looking inside…", icon = Icons.Search, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) })
+                    else {
+                        if (scan.metaName != null) SettingRow(
+                            "Driver", value = scan.metaName, icon = Icons.Card,
+                            detail = scan.metaVersion?.let { "Version $it" },
+                        )
+                        SettingRow(
+                            "Libraries inside", value = if (scan.driverLibs > 0) "${scan.driverLibs}" else "None",
+                            icon = if (scan.driverLibs > 0) Icons.Check else Icons.Close,
+                            detail = if (scan.driverLibs > 0) null else "Installing it will do nothing",
+                        )
+                        if (scan.alreadyInstalled) SettingRow("Already on this phone", icon = Icons.Check)
+                    }
                 }
-                FileKind.PACK -> SettingRow("Goes to", value = packIdOf(file.name), icon = Icons.Folder, detail = "The launchers unpack it from there")
+                FileKind.WRAPPER_ZIP -> {
+                    SettingRow(
+                        "Wrapper library", value = scan?.libraryName ?: "libvulkan_wrapper.so", icon = Icons.Package,
+                        detail = android.text.format.Formatter.formatShortFileSize(context, scan?.librarySize ?: 0),
+                    )
+                    SettingRow("Goes to", value = wrapperZipPackId(file.name), icon = Icons.Folder, detail = "Chosen later under Driver › Wrapper")
+                }
+                FileKind.PACK_ZIP -> {
+                    SettingRow("Pack inside", value = scan?.innerPack ?: "?", icon = Icons.Package)
+                    if (scan?.innerPack != null) SettingRow("Goes to", value = packIdOf(scan.innerPack), icon = Icons.Folder, detail = "The launchers unpack it from there")
+                }
+                FileKind.PACK -> {
+                    SettingRow("Pack", value = com.orion.emu.library.OptionalPacks.title(packIdOf(file.name)), icon = Icons.Package)
+                    SettingRow("Goes to", value = packIdOf(file.name), icon = Icons.Folder, detail = "The launchers unpack it from there")
+                    if (Packs.exists(context, packIdOf(file.name))) SettingRow("Already on this phone", icon = Icons.Check)
+                }
+                FileKind.ARCHIVE -> {
+                    if (scan != null) SettingRow(
+                        "Contents", value = "${scan.entries} files", icon = Icons.Folder,
+                        detail = android.text.format.Formatter.formatShortFileSize(context, scan.total) + " unpacked",
+                    )
+                }
                 else -> {}
             }
+            val plainZip = kind == FileKind.DRIVER && scan != null && scan.driverLibs == 0 && scan.metaName == null
             ButtonRow {
-                GlassButton("Cancel", onClick = { installAsk = null })
-                AccentButton(if (kind == FileKind.ARCHIVE) "Extract" else "Install", onClick = {
-                    installAsk = null
+                GlassButton("Cancel", onClick = { closeInstall() })
+                AccentButton(if (kind == FileKind.ARCHIVE || plainZip) "Extract" else "Install", onClick = {
+                    closeInstall()
                     work("Installing ${file.name}…", {
                         when (kind) {
-                            FileKind.DRIVER -> installGpuDriver(host, file).ifEmpty { "That zip holds no phone GPU driver" }
+                            FileKind.DRIVER -> if (plainZip) extract(file) else installGpuDriver(host, file).ifEmpty { "That zip holds no phone GPU driver" }
+                            FileKind.WRAPPER_ZIP -> installWrapperZip(host, file)
+                            FileKind.PACK_ZIP -> installPackInZip(host, file, scan?.innerEntry ?: "")
                             FileKind.PACKAGE -> { installPackage(host, file); "" }
                             FileKind.PACK -> { installPack(host, file); "" }
                             FileKind.ARCHIVE -> extract(file)
@@ -478,7 +685,7 @@ private fun FileRow(file: File, onTap: () -> Unit, onMenu: () -> Unit) {
             file.name,
             icon = if (file.isDirectory) Icons.Folder else Icons.Package,
             detail = when (kind) {
-                FileKind.DRIVER -> "Tap to install as a GPU driver"
+                FileKind.DRIVER, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> "Tap to look inside and install"
                 FileKind.PACKAGE -> "Tap to install as a package"
                 FileKind.PACK -> "Tap to install as an Orion pack"
                 FileKind.ARCHIVE -> "Tap to extract it here"

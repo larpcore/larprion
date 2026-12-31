@@ -265,10 +265,25 @@ object VulkanWrappers {
     fun apply(context: Context, root: File, wrapper: Wrapper) {
         if (current(root) == wrapper.id) return
         val id = wrapper.pack ?: AppliedPacks.WRAPPER
-        if (!Packs.exists(context, id)) throw IOException("The ${wrapper.title} wrapper is not on this phone")
+        // a wrapper laid in from a file may be the other shape than the one its name says: a .zip
+        // holding libvulkan_wrapper.so where a .tzst was expected, or the other way round
+        var actualId = id
+        var library = wrapper.kind == Kind.LIBRARY
+        if (!Packs.exists(context, actualId)) {
+            val other = when {
+                id.endsWith(".tzst") -> id.dropLast(5) + ".zip"
+                id.endsWith(".zip") -> id.dropLast(4) + ".tzst"
+                else -> null
+            }
+            if (other != null && Packs.exists(context, other)) {
+                actualId = other
+                library = other.endsWith(".zip")
+            }
+        }
+        if (!Packs.exists(context, actualId)) throw IOException("The ${wrapper.title} wrapper is not on this phone")
         note(root, BROKEN)
-        if (wrapper.kind == Kind.LIBRARY) {
-            ZipInputStream(Packs.open(context, id)).use { zip ->
+        if (library) {
+            ZipInputStream(Packs.open(context, actualId)).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null && entry.name.substringAfterLast('/') != LIBRARY) entry = zip.nextEntry
                 if (entry == null) throw IOException("$LIBRARY is not in the ${wrapper.title} wrapper's file")
@@ -282,7 +297,7 @@ object VulkanWrappers {
                     if (!part.renameTo(target)) throw IOException("Could not put the ${wrapper.title} wrapper in place")
                 }
             }
-        } else TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, id, root)
+        } else TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, actualId, root)
         if (wrapper.pack == null) AppliedPacks.mark(context, root, id) else note(root, wrapper.id)
         if (wrapper.pack == null) forget(root)
     }

@@ -73,8 +73,8 @@ class SetupChoices(context: Context, val arm64ec: Boolean) {
         // wrapper packs installed from files, whose names the manifest does not know
         val known = VulkanWrappers.all.map { it.id }.toSet() + VulkanWrappers.all.mapNotNull { it.pack }
         val folder = File(Packs.folder(app), "graphics_driver")
-        folder.listFiles()?.filter { it.isFile && it.extension == "tzst" }?.forEach { pack ->
-            val id = pack.name.removeSuffix(".tzst")
+        folder.listFiles()?.filter { it.isFile && (it.extension == "tzst" || it.extension.equals("zip", true)) }?.forEach { pack ->
+            val id = pack.name.removeSuffix(".tzst").removeSuffix(".zip")
             if (id !in known && "graphics_driver/${pack.name}" !in known && VulkanWrappers.byId(id).id == id) add(Choice(id, id))
         }
     }.distinctBy { it.value }
