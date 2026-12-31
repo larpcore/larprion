@@ -230,7 +230,6 @@ void dispatchLoop() {
             if (swapchain->lastPresented >= 0 && swapchain->lastPresented != static_cast<int32_t>(frame.index))
                 released.push_back(static_cast<uint32_t>(swapchain->lastPresented));
             swapchain->lastPresented = static_cast<int32_t>(frame.index);
-            displayx_notifyFrame(static_cast<int>(swapchain->window));
         } else {
             released.push_back(frame.index);
         }
