@@ -120,9 +120,6 @@ void EGLRenderer::renderingThreadLoop() {
             } 
         });
         
-        State currState = state;
-        state = State::NONE;
-        
         if (stopped) {
             printf("Stopping renderingThread");
             recorder.stop(display);
@@ -141,7 +138,10 @@ void EGLRenderer::renderingThreadLoop() {
             lock.unlock();
             func();
             continue;
-        }    
+        }
+
+        State currState = state;
+        state = State::NONE;
         
         if (currState == State::PAUSE) {
             printf("Received state PAUSE");
