@@ -1023,6 +1023,7 @@ class GameLibrary(context: Context) {
     private fun containerValues(c: Container, arm64ec: Boolean): LinkedHashMap<String, String> = linkedMapOf(
         "name" to c.name,
         "screenSize" to c.screenSize,
+        "displayBackend" to c.getExtra("displayBackend", "egl"),
         "fullscreenStretched" to if (c.isFullscreenStretched) "1" else "0",
         "syncMode" to com.orion.emu.core.WineSync.resolve(c.getExtra(com.orion.emu.core.WineSync.KEY, ""), null, c.envVars, null),
         "eglConfig" to DisplayConfig.parse(c.eglConfig).toString(),
@@ -1089,6 +1090,7 @@ class GameLibrary(context: Context) {
             when (field) {
                 "name" -> if (value.isNotBlank()) c.name = value.trim()
                 "screenSize" -> c.screenSize = value
+                "displayBackend" -> c.putExtra("displayBackend", value)
                 "fullscreenStretched" -> c.isFullscreenStretched = value == "1"
                 "syncMode" -> {
                     c.putExtra(com.orion.emu.core.WineSync.KEY, com.orion.emu.core.WineSync.normalize(value))
@@ -1544,7 +1546,7 @@ class GameLibrary(context: Context) {
         val COMBINED = setOf("eglConfig", "graphicsDriverConfig", "bcnConfig", "wincomponents", "logConfig", "dllOverrides")
         val CONTAINER_ONLY = setOf("name", "cpuListWoW64", "drives", "desktopTheme", "mouseWarp", "wineVersion")
         val OVERRIDES = listOf(
-            "screenSize", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution", "fakeResolution",
+            "screenSize", "displayBackend", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution", "fakeResolution",
             "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "microphone", "emulator", "fexcoreVersion",
             "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
             "envVars", "dllOverrides", "simTouchScreen", "relativeMouse", "dynamicJoysticks",

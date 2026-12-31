@@ -307,6 +307,12 @@ class EGLRenderer {
         std::atomic<float> gsrSharpness{1.0f};
         std::atomic<int> upscaleQuality{0}; // 0 fast, 1 balanced, 2 quality; NIS tap count / FSR RCAS pass
         std::atomic_bool autoSharpen{true};
+        std::atomic_bool displayX{false}; // frames arrive through the DisplayX server as window content
+        // DisplayX content (any thread): take [drawable] over as the window's shown content, show the one already
+        // held under [drawableId] again, or drop it; the GL texture is freed on the render thread either way
+        bool displayxSetContent(uint32_t windowId, int drawableId, Drawable *drawable);
+        bool displayxTouchContent(uint32_t windowId, int drawableId);
+        void displayxRemoveContent(uint32_t windowId, int drawableId);
 
         // frame generation: switched and set from the UI (any thread), counted on the render thread
         std::atomic_bool fgEnabled{false};

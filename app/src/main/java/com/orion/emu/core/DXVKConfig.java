@@ -32,7 +32,15 @@ public abstract class DXVKConfig {
         if (!asyncCache.isEmpty() && !asyncCache.equals("0"))
             envVars.put("DXVK_GPLASYNCCACHE", "1");
 
-        if (!content.isEmpty())
+        // shader compiler threads matched to the performance cores: the default is a fixed count
+        // that either starves big-core phones or oversubscribes little ones; both key spellings are
+        // set because stock DXVK reads one and the async fork the other (unknown keys are ignored)
+        int compilerThreads = Math.max(1, Math.min(8, CpuTopology.performanceCores().size()));
+        if (!content.isEmpty()) content += "; ";
+        content += "dxvk.numCompilerThreads = " + compilerThreads + "; dxvk.numAsyncCompilerThreads = " + compilerThreads;
+
+        // a DXVK_CONFIG of the user's own still has the last word
+        if (!envVars.has("DXVK_CONFIG"))
             envVars.put("DXVK_CONFIG", content);
 
         // DXVK's overlay shows only what was chosen for it; a variable of the user's own still has the last word
