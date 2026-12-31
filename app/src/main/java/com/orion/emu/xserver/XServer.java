@@ -220,13 +220,6 @@ public class XServer {
         }
     }
 
-    /** Moves the X pointer with no raw event: for a captured mouse whose deltas were already delivered raw. */
-    public void setPointerPositionOnly(int x, int y) {
-        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
-            pointer.setPosition(x, y);
-        }
-    }
-
     // Jump to a new position (new touch, stylus down): moves the cursor without raw motion
     public void injectPointerWarp(int x, int y) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
