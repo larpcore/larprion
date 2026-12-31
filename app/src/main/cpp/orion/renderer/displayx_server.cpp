@@ -135,12 +135,16 @@ void presentComplete(int fd, uint8_t id, uint64_t presentId, const std::vector<u
     sendPacket(fd, buf.data(), at);
 }
 
-/** Waits (briefly) for the fence the guest rendered with, then closes it. */
+/** Waits for the fence the guest rendered with, then closes it. Bounded: a fence that never
+ * signals (a wedged GPU queue) must not wedge the dispatcher — the guest's audio thread would
+ * keep playing over a frozen picture while its render thread starves in acquire. */
 void waitFence(int fd) {
     if (fd < 0) return;
     struct pollfd pfd{fd, POLLIN, 0};
-    while (running.load()) {
+    for (int waited = 0; waited < 2000 && running.load(); waited += 50) {
         if (poll(&pfd, 1, 50) > 0) break;
+        if (waited == 1950)
+            DX_LOGE("fence did not signal within 2s; presenting anyway");
     }
     close(fd);
 }
@@ -225,7 +229,12 @@ void dispatchLoop() {
             uint64_t seen = swapCounter.load();
             {
                 std::unique_lock<std::mutex> guard(lock);
-                swappedCv.wait(guard, [&] { return swapCounter.load() != seen || !running.load(); });
+                // bounded, like the fence: a renderer that stopped swapping (paused surface,
+                // wedged frame) must not wedge the dispatcher behind it
+                if (!swappedCv.wait_for(guard, std::chrono::milliseconds(500),
+                                        [&] { return swapCounter.load() != seen || !running.load(); })
+                        && running.load())
+                    DX_LOGE("no swap within 500ms of presenting swapchain %u", frame.swapId);
             }
             if (swapchain->lastPresented >= 0 && swapchain->lastPresented != static_cast<int32_t>(frame.index))
                 released.push_back(static_cast<uint32_t>(swapchain->lastPresented));
