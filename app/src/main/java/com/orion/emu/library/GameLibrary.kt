@@ -1045,6 +1045,7 @@ class GameLibrary(context: Context) {
         "box64Preset" to c.box64Preset,
         "cpuList" to c.getCPUList(true),
         "cpuListWoW64" to c.getCPUListWoW64(true),
+        "syncCpuTopology" to c.getExtra("syncCpuTopology", "0"),
         "lc_all" to c.lC_ALL,
         "startupSelection" to c.startupSelection.toString(),
         "wincomponents" to over("wincomponents", Container.DEFAULT_WINCOMPONENTS, c.winComponents),
@@ -1113,6 +1114,7 @@ class GameLibrary(context: Context) {
                 "box64Preset" -> c.box64Preset = value
                 "cpuList" -> c.cpuList = value
                 "cpuListWoW64" -> c.cpuListWoW64 = value
+                "syncCpuTopology" -> c.putExtra("syncCpuTopology", value)
                 "lc_all" -> c.lC_ALL = value
                 "startupSelection" -> c.startupSelection = value.toByte()
                 "wincomponents" -> c.winComponents = value
@@ -1548,7 +1550,7 @@ class GameLibrary(context: Context) {
         val OVERRIDES = listOf(
             "screenSize", "displayBackend", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution", "fakeResolution",
             "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "microphone", "emulator", "fexcoreVersion",
-            "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
+            "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "syncCpuTopology", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
             "envVars", "dllOverrides", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
             "directController", "stickUpdateRate", "controllerIdentity", "rumbleTarget", "rumbleIntensity", "rumbleMotors",
             "orionOverlay",
