@@ -263,6 +263,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private short taskAffinityMask = 0;
     private short taskAffinityMaskWoW64 = 0;
     private boolean cursorLock; // Flag to track if pointer capture was requested
+    private float virtualCursorX = Float.NaN, virtualCursorY = Float.NaN; // where a captured mouse has put the pointer in absolute mode
     private final float[] xform = XForm.getInstance();
     private ContentsManager contentsManager;
     private MidiHandler midiHandler;
@@ -895,10 +896,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 int stepX = (int) transformedPoint[0], stepY = (int) transformedPoint[1];
                 mouseCarryX = transformedPoint[0] - stepX;
                 mouseCarryY = transformedPoint[1] - stepY;
-                if (xServer.isRelativeMouseMovement())
+                if (xServer.isRelativeMouseMovement()) {
                     xServer.getWinHandler().mouseMoveRelative(stepX, stepY);
-                else
+                } else {
+                    // the raw event reaches games that read raw input; the pointer itself moves for the
+                    // rest, chasing a virtual cursor that stays inside the screen
+                    if (Float.isNaN(virtualCursorX)) {
+                        virtualCursorX = xServer.screenInfo.width / 2f;
+                        virtualCursorY = xServer.screenInfo.height / 2f;
+                    }
+                    virtualCursorX = Math.max(0, Math.min(xServer.screenInfo.width - 1, virtualCursorX + stepX));
+                    virtualCursorY = Math.max(0, Math.min(xServer.screenInfo.height - 1, virtualCursorY + stepY));
                     xServer.injectPointerMoveDelta(stepX, stepY);
+                    xServer.setPointerPositionOnly((int) virtualCursorX, (int) virtualCursorY);
+                }
                 handled = true;
                 break;
             case MotionEvent.ACTION_SCROLL:
@@ -2157,6 +2168,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (touchpadView != null) {
             touchpadView.requestFocus();
             if (cursorLock) touchpadView.requestPointerCapture();
+            virtualCursorX = Float.NaN;
+            virtualCursorY = Float.NaN;
         }
     }
 
