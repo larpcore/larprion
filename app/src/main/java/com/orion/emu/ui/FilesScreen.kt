@@ -429,7 +429,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                                 else -> for (file in shown) FileRow(file,
                                     onTap = {
                                         when (kindOf(file)) {
-                                            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE -> askInstall(file)
+                                            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> askInstall(file)
                                             FileKind.RUN -> if (file.extension.equals("reg", true)) preview = file else runAsk = file
                                             FileKind.PLAIN -> if (file.isDirectory) go(file) else preview = file
                                         }
@@ -685,7 +685,7 @@ private fun FileRow(file: File, onTap: () -> Unit, onMenu: () -> Unit) {
             file.name,
             icon = if (file.isDirectory) Icons.Folder else Icons.Package,
             detail = when (kind) {
-                FileKind.DRIVER -> "Tap to look inside and install"
+                FileKind.DRIVER, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> "Tap to look inside and install"
                 FileKind.PACKAGE -> "Tap to install as a package"
                 FileKind.PACK -> "Tap to install as an Orion pack"
                 FileKind.ARCHIVE -> "Tap to extract it here"
