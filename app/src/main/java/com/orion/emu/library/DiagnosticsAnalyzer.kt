@@ -74,7 +74,8 @@ object DiagnosticsAnalyzer {
         FeatureRule(
             feature = "PulseAudio",
             sourcePattern = Regex("(?i)(PulseAudioComponent|pasink|PulseTap|pulseaudio|module-oboe-sink|module-aaudio-sink|pa_simple|pa_context|OboeSink|AudioStreamBuffered)"),
-            errorPattern = Regex("(?i)(E:|fail|error|ECONNREFUSED|refused|unavailable|missing symbol|could not|timeout|xruns=[1-9]\\d*|\\bxrun\\b|died|cannot)"),
+            // E: only as PulseAudio's own level marker: preceded by a letter it also matches the "pulse: " prefix added below
+            errorPattern = Regex("(?i)((?<![A-Za-z])E:|fail|error|ECONNREFUSED|refused|unavailable|missing symbol|could not|timeout|xruns=[1-9]\\d*|\\bxrun\\b|died|cannot)"),
             crashPattern = GENERAL_CRASH,
             ignorePattern = HEALTHY_AUDIO_HB,
             defaultSummary = "PulseAudio daemon, Oboe sink, pasink, or recording tap error",
