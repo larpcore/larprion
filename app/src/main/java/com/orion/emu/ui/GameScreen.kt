@@ -255,7 +255,7 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 TrailerButtons(trailer, onYouTube)
             }
         }
-        Column(Modifier.widthIn(max = screen.column).fillMaxWidth().padding(horizontal = screen.gutter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 18.dp)) {
+        Column(Modifier.widthIn(max = screen.column).fillMaxWidth().padding(horizontal = screen.gutter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 18.dp + PadRoom)) {
             // the cover and title ride up over the hero's melted edge instead of butting against it
             Box(Modifier.offset(y = (-20).dp)) {
                 Identity(game, model.fetching[game.id] == true, cover = !screen.tiny)
@@ -293,6 +293,8 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
         // dark enough behind the settings column that its faint labels read over any picture
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xC7000000), 0.4f to Color(0x24000000), 0.62f to Color(0xC7000000), 1f to Color(0xF0000000))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0x99000000))))
+        // no PadRoom here: the bottom-anchored Play row sits on the same row as the controller hints;
+        // the side column below keeps the room, so nothing scrolls under them
         Row(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 8.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 RoundButton(Icons.Back, "Back", onArt = true) { model.back() }
@@ -309,7 +311,7 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.width(screen.side).fillMaxHeight()) {
+            Column(Modifier.width(screen.side).fillMaxHeight().padding(bottom = PadRoom)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     RoundButton(if (game.info.favourite) Icons.Star else Icons.StarOutline, "Favourite", Modifier.padDown(), tint = if (game.info.favourite) Amber else Ink, onArt = true) { model.favourite(game) }
                     Spacer(Modifier.width(10.dp))
