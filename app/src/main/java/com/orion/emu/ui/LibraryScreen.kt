@@ -164,7 +164,9 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     // a cover screen has no room for the card above the list
     val smallest = LocalScreenful.current.tiny
     val featured = remember(all, model.shelf, searching, smallest, model.show, model.tag, model.collection) {
-        if (model.shelf == 0 && !searching && !smallest && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) all.orEmpty().filter { it.info.lastPlayed > 0 }.maxByOrNull { it.info.lastPlayed } else null
+        // Continue playing stands on All and on My Games (installed games only there)
+        val candidate = all.orEmpty().filter { it.info.lastPlayed > 0 && (model.shelf != SHELF_MY_GAMES || it.pending == null) }
+        if ((model.shelf == 0 || model.shelf == SHELF_MY_GAMES) && !searching && !smallest && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) candidate.maxByOrNull { it.info.lastPlayed } else null
     }
     val grid = rememberLazyGridState()
     // the grid holds on to the game it showed first, which would leave a new download just out of sight above it
