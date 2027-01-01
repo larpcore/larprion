@@ -194,7 +194,8 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                 saved.SaveableStateProvider(page.toString()) {
                     // the first page is made of tabs, and each of those is a page of its own to a controller
                     if (page == Screen.Home) Home(model, host, landscape, dock)
-                    else PadPage(page == model.stack.last(), Modifier.fillMaxSize().padding(bottom = PadRoom)) { when (page) {
+                    // the game page paints its own art to the edge, so it reserves the hints' room inside its content
+                    else PadPage(page == model.stack.last(), Modifier.fillMaxSize().padding(bottom = if (page is Screen.GamePage) 0.dp else PadRoom)) { when (page) {
                         Screen.Home -> Unit
                         is Screen.GamePage -> GameScreen(model, host, page.id, window.twoColumns)
                         is Screen.Artwork -> ArtworkScreen(model, host, page.id)

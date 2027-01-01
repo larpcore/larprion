@@ -215,6 +215,11 @@ class GameLibrary(context: Context) {
         get() = prefs.getBoolean(KEY_WIDE, false)
         set(value) = prefs.edit().putBoolean(KEY_WIDE, value).apply()
 
+    /** The player's arrangement of their installed games (My Games), as game ids in order; one per line. */
+    var myGamesOrder: List<String>
+        get() = prefs.getString("my_games_order", null)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+        set(value) = prefs.edit().putString("my_games_order", value.joinToString("\n")).apply()
+
     fun finder() = ArtFinder(BuildConfig.SGDB_KEY)
 
     /** Whether the system files are unpacked and every pack that games need is here. Not for the main thread. */
@@ -466,6 +471,25 @@ class GameLibrary(context: Context) {
     internal fun canRetarget(game: Game): Boolean {
         val program = game.program ?: return false
         return game.shortcut.isFile && game.shortcut.readLines().any { DosPaths.retargeted(it, program.name, "C:\\x") != null }
+    }
+
+    /** Points a game at a different program the player chose (Change exe), whatever its name. */
+    fun changeExe(game: Game, program: File) {
+        val old = game.program ?: error("This game has no program to change from.")
+        val container = checkNotNull(ContainerManager(app).getContainerById(game.containerId)) { "The game's container is not there" }
+        val dos = reach(container, program)
+        var found = false
+        val text = game.shortcut.readLines().joinToString("") { line ->
+            val next = DosPaths.retargeted(line, old.name, dos)
+            if (next != null) found = true
+            (next ?: line) + "\n"
+        }
+        check(found) { "The game's shortcut could not be rewritten" }
+        val part = File(game.shortcut.path + ".part")
+        part.writeText(text)
+        check(part.renameTo(game.shortcut)) { "The game's shortcut could not be saved" }
+        val cameFrom = store.read(game.id).cameFrom
+        store.update(game.id) { it.copy(program = program.absolutePath, cameFrom = cameFrom) }
     }
 
     /** Points a game at its program's new place. */

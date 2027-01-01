@@ -641,6 +641,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     /** Remembered while the app runs, so that going back finds the list as it was left. */
     var shelf by mutableIntStateOf(0)
+
+    /** Whether the player has picked a shelf themselves; until then My Games (when there is anything installed) is the default. */
+    var shelfChosen by mutableStateOf(false)
+
+    /** The player's arrangement of their installed games, kept between runs. */
+    var myGamesOrder by mutableStateOf(library.myGamesOrder)
+        private set
     var wide by mutableStateOf(library.wideCards)
         private set
     var show by mutableStateOf(library.viewShow)
@@ -665,6 +672,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun chooseTag(value: String?) { tag = value; library.viewTag = value }
     fun chooseCollection(id: String?) { collection = id; library.viewCollection = id }
     fun chooseInstalledFirst(value: Boolean) { installedFirst = value; library.installedFirst = value }
+    fun arrangeMyGames(ids: List<String>) { myGamesOrder = ids; library.myGamesOrder = ids }
     var browsing by mutableStateOf<File?>(null)
 
     val packages = Packages(application)
@@ -1052,6 +1060,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun showLibrary(show: LibraryShow) {
         chooseShow(show)
         shelf = 0
+        shelfChosen = true
         tab = 0
         while (stack.size > 1) back()
     }
@@ -1089,6 +1098,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         sort = library.viewSort
         tag = library.viewTag
         installedFirst = library.installedFirst
+        myGamesOrder = library.myGamesOrder
         collections = library.collections.all()
         collection = library.viewCollection?.takeIf { id -> collections.any { it.id == id } }
         refresh()
@@ -1587,6 +1597,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun deleteCollection(id: String) = collect { delete(id) }
     fun putInCollection(id: String, game: Game, inside: Boolean) = collect { put(id, game.id, inside) }
     fun setCollectionGames(id: String, games: Set<String>) = collect { setGames(id, games) }
+
+    /** Whether this game's shortcut can be pointed at another program. */
+    fun canChangeExe(game: Game): Boolean = library.canRetarget(game)
+
+    fun changeExe(game: Game, program: File) = task("Changing the exe…") {
+        io { library.changeExe(game, program) }
+    }
 
     fun rename(game: Game, title: String) = task(null) {
         io {

@@ -64,6 +64,15 @@ object LibraryView {
     const val MAX_TAGS = 12
     const val MAX_TAG_LENGTH = 24
 
+    /**
+     * [games] in the player's own arrangement ([order], game ids): games they have placed come first in that
+     * order, the rest keep the order they arrived in (the sort is stable).
+     */
+    fun inOrder(games: List<Game>, order: List<String>): List<Game> {
+        val rank = order.withIndex().associate { it.value to it.index }
+        return games.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+    }
+
     fun arrange(games: List<Game>, show: LibraryShow, sort: LibrarySort, installedFirst: Boolean, tag: String? = null, members: Set<String>? = null): List<Game> {
         val name = compareBy<Game, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
         val order: Comparator<Game> = when (sort) {

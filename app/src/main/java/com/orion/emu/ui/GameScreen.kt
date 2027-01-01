@@ -92,7 +92,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class Sheet { NONE, MENU, CONTAINER, RESOLUTION, LIMIT, WRAPPER, DXML_NOTICE, DXML_NEEDS_ORION, CONTROLS, ARGUMENTS, SEARCH, RENAME, REMOVE, DELETE, TRAILER, FORGET, DXML_OVERLAY, DXVK_OVERLAY, DRIVE, CUSTOM, TAGS, COLLECTIONS }
+internal enum class Sheet { NONE, MENU, CONTAINER, RESOLUTION, LIMIT, WRAPPER, DXML_NOTICE, DXML_NEEDS_ORION, CONTROLS, ARGUMENTS, SEARCH, RENAME, REMOVE, DELETE, TRAILER, FORGET, DXML_OVERLAY, DXVK_OVERLAY, DRIVE, CUSTOM, TAGS, COLLECTIONS, EXE }
 
 /** The parts of a game's page that are read from files. */
 class PageFacts(val settings: GameSettings?, val achievements: String?, val offline: SteamOffline.State?, val backups: Int?, val place: GamePlace) {
@@ -255,7 +255,7 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 TrailerButtons(trailer, onYouTube)
             }
         }
-        Column(Modifier.widthIn(max = screen.column).fillMaxWidth().padding(horizontal = screen.gutter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 18.dp)) {
+        Column(Modifier.widthIn(max = screen.column).fillMaxWidth().padding(horizontal = screen.gutter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 18.dp + PadRoom)) {
             // the cover and title ride up over the hero's melted edge instead of butting against it
             Box(Modifier.offset(y = (-20).dp)) {
                 Identity(game, model.fetching[game.id] == true, cover = !screen.tiny)
@@ -293,6 +293,8 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
         // dark enough behind the settings column that its faint labels read over any picture
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xC7000000), 0.4f to Color(0x24000000), 0.62f to Color(0xC7000000), 1f to Color(0xF0000000))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0x99000000))))
+        // no PadRoom here: the bottom-anchored Play row sits on the same row as the controller hints;
+        // the side column below keeps the room, so nothing scrolls under them
         Row(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 8.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 RoundButton(Icons.Back, "Back", onArt = true) { model.back() }
@@ -309,7 +311,7 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.width(screen.side).fillMaxHeight()) {
+            Column(Modifier.width(screen.side).fillMaxHeight().padding(bottom = PadRoom)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     RoundButton(if (game.info.favourite) Icons.Star else Icons.StarOutline, "Favourite", Modifier.padDown(), tint = if (game.info.favourite) Amber else Ink, onArt = true) { model.favourite(game) }
                     Spacer(Modifier.width(10.dp))
@@ -614,12 +616,13 @@ private fun Panel(model: LibraryViewModel, host: Host, game: Game, settings: Gam
 internal fun placeText(context: Context, file: File): String = StorageVolumes.placeLabel(context, file)
 
 @Composable
-private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: GameSettings?, sheet: Sheet, onSheet: (Sheet) -> Unit) {
+internal fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: GameSettings?, sheet: Sheet, onSheet: (Sheet) -> Unit) {
     val close = { onSheet(Sheet.NONE) }
     fun save(change: (GameSettings) -> GameSettings) {
         if (settings != null) model.saveSettings(game, settings, change(settings))
         close()
     }
+    val canExe = remember(game.id, model.revision, sheet) { sheet == Sheet.MENU && game.pending == null && model.canChangeExe(game) }
     when (sheet) {
         Sheet.NONE -> {}
         Sheet.MENU -> GlassDialog(game.name, close) {
@@ -636,6 +639,10 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
             )
             if (game.pending == null) {
                 SettingRow("Rename", onClick = { onSheet(Sheet.RENAME) }, icon = Icons.Pencil)
+                if (canExe) SettingRow(
+                    "Change exe", detail = game.program?.let { "Now: ${it.name}" } ?: "Choose the program that starts this game",
+                    onClick = { onSheet(Sheet.EXE) }, icon = Icons.File,
+                )
                 SettingRow("Move to another container", onClick = { onSheet(Sheet.CONTAINER) }, icon = Icons.Move)
                 val place = rememberPlace(model, game)
                 if (game.program != null && game.program.isFile && place != GamePlace.UNKNOWN) SettingRow(
@@ -657,6 +664,21 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
                     onClick = { onSheet(Sheet.DELETE) }, icon = Icons.Trash,
                 )
             }
+        }
+        Sheet.EXE -> if (!model.fileAccess) GlassDialog(
+            "Change exe", close,
+            actions = {
+                ButtonRow {
+                    GlassButton("Cancel", onClick = close)
+                    GlassButton("Allow file access") { close(); host.requestFileAccess() }
+                }
+            },
+        ) {
+            Text("Orion needs to see your files to choose a new program.", Modifier.padding(horizontal = 6.dp, vertical = 5.dp), color = InkSoft)
+        }
+        else ExePickerDialog(game.program, close) { picked ->
+            close()
+            model.changeExe(game, picked)
         }
         Sheet.CONTAINER -> ContainerPicker(model.containers, ContainerChoice.Existing(game.containerId), automatic = false, game.name, close) {
             close()
