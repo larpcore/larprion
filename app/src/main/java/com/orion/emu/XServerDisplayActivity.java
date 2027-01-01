@@ -137,9 +137,6 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -581,7 +578,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         dxwrapper = container.getDXWrapper();
         String dxwrapperConfig = container.getDXWrapperConfig();
         screenSize = container.getScreenSize();
-        displayBackend = container.getExtra("displayBackend", "egl");
         lc_all = container.getLC_ALL();
 
         // Log the entire intent to verify the extras
@@ -598,7 +594,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             dxwrapper = shortcut.getExtra("dxwrapper", container.getDXWrapper());
             dxwrapperConfig = shortcut.getExtra("dxwrapperConfig", container.getDXWrapperConfig());
             screenSize = shortcut.getExtra("screenSize", container.getScreenSize());
-            displayBackend = shortcut.getExtra("displayBackend", displayBackend);
             lc_all = shortcut.getExtra("lc_all", container.getLC_ALL());
             midiSoundFont = shortcut.getExtra("midiSoundFont", container.getMIDISoundFont());
         }
@@ -1696,7 +1691,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private int colorStrength = ColorPresets.DEFAULT_STRENGTH;
     private int fpsLimit = 0;
     private int fpsLimitChoice = 60;
-    private String displayBackend = "egl"; // "egl" or "displayx"
     private int upscaler = 3;
     private int nisSharpness = 25;
     private int fsrSharpness = 20;
@@ -1743,10 +1737,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         }
         showColor();
         showUpscaler();
-        xServerView.nativeSetDisplayX("displayx".equals(displayBackend));
-        nativeRegisterDisplayXFrameCallback();
         xServer.setFpsLimit(fpsLimit);
-        xServerView.nativeSetDisplayXFpsLimit(fpsLimit);
         if (BuildConfig.DEBUG && getIntent().hasExtra("orion_fg")) {   // for testing from adb: "enabled:mode:multiplier:target:quality[:cost[:force]]"
             String[] fg = getIntent().getStringExtra("orion_fg").split(":");
             try {
@@ -1897,11 +1888,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public PowerGoal getPower() {
         if (powerGoal == null) powerGoal = new PowerGoal(this, new PowerGoal.Host() {
-            @Override public void hold(int framesPerSecond) {
-                int held = framesPerSecond < 0 ? fpsLimit : framesPerSecond;
-                xServer.setFpsLimit(held);
-                xServerView.nativeSetDisplayXFpsLimit(held);
-            }
+            @Override public void hold(int framesPerSecond) { xServer.setFpsLimit(framesPerSecond < 0 ? fpsLimit : framesPerSecond); }
             @Override public int getLimit() { return fpsLimit; }
             @Override public void setLimit(int framesPerSecond) { keepFpsLimit(framesPerSecond); }
             @Override public int getPreset() { return powerPreset; }
@@ -1921,7 +1908,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         fpsLimit = framesPerSecond;
         if (framesPerSecond > 0) fpsLimitChoice = framesPerSecond;
         xServer.setFpsLimit(fpsLimit);
-        xServerView.nativeSetDisplayXFpsLimit(fpsLimit);
         keepLook();
     }
 
@@ -1935,7 +1921,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         fpsLimitChoice = framesPerSecond;
         if (fpsLimit > 0) fpsLimit = framesPerSecond;
         xServer.setFpsLimit(fpsLimit);
-        xServerView.nativeSetDisplayXFpsLimit(fpsLimit);
         keepLook();
     }
 
@@ -2160,15 +2145,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         winHandler.exec(command);
     }
 
-    /** A DisplayX frame was handed to the renderer: feed the HUD's frame counter like a window update. */
-    public void onDisplayXFrame(int windowId) {
-        if (layer == null) return;
-        layer.getFrames().property(windowId, "_MESA_DRV");
-        layer.getFrames().updated(windowId);
-    }
-
-    private native void nativeRegisterDisplayXFrameCallback();
-
     @Override
     public void menuOpened() {
         menuUp = true;
@@ -2244,25 +2220,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             touchpadView.releasePointerCapture();
     }
 
-    /** Lays the DisplayX layer and its manifest into the system files, for the Vulkan loader to find. */
-    private void stageDisplayXLayer() {
-        try {
-            File root = imageFs.getRootDir();
-            File libDir = new File(root, "usr/lib");
-            libDir.mkdirs();
-            File lib = new File(libDir, "libdisplayx_layer.so");
-            try (java.io.InputStream in = new FileInputStream(new File(getApplicationInfo().nativeLibraryDir, "libdisplayx_layer.so"))) {
-                Files.copy(in, lib.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            }
-            File jsonDir = new File(root, "usr/share/vulkan/explicit_layer.d");
-            jsonDir.mkdirs();
-            String json = "{\"file_format_version\":\"1.0.0\",\"layer\":{\"name\":\"VK_LAYER_DISPLAYX_display_x\",\"type\":\"GLOBAL\",\"library_path\":\"" + lib.getAbsolutePath() + "\",\"api_version\":\"1.0.0\",\"implementation_version\":\"1\",\"description\":\"DisplayX, an implementation of Xlib/Xcb wsi for Android\",\"functions\":{\"vkGetInstanceProcAddr\":\"DisplayX_GetInstanceProcAddr\",\"vkGetDeviceProcAddr\":\"DisplayX_GetDeviceProcAddr\"},\"instance_extensions\":[{\"name\":\"VK_KHR_xcb_surface\",\"spec_version\":\"6\"},{\"name\":\"VK_KHR_xlib_surface\",\"spec_version\":\"6\"}]}}";
-            Files.write(new File(jsonDir, "displayx_layer.json").toPath(), json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            Log.e("XServerDisplayActivity", "Could not lay in the DisplayX layer", e);
-        }
-    }
-
     private void setupWineSystemFiles() {
         String imgVersion = String.valueOf(imageFs.getVersion());
         boolean containerDataChanged = false;
@@ -2271,19 +2228,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             applyGeneralPatches(container);
             container.putExtra("imgVersion", imgVersion);
             containerDataChanged = true;
-        }
-
-        if ("displayx".equals(displayBackend)) {
-            stageDisplayXLayer();
-            envVars.put("VK_INSTANCE_LAYERS", "VK_LAYER_DISPLAYX_display_x");
-            envVars.put("VK_LAYER_PATH", new File(imageFs.getRootDir(), "usr/share/vulkan/explicit_layer.d").getAbsolutePath());
-            // Pipetto's fix from Ludashi: offer only RGBA formats, so DXVK never negotiates a BGRA
-            // swapchain whose buffer a Mali EGL import can hand back with red and blue swapped
-            envVars.put("DISPLAYX_SURFACE_FORMAT", "rgba8");
-            String presentMode = graphicsDriverConfig.get("presentMode");
-            if (presentMode != null && presentMode.contains("fifo")) envVars.put("DISPLAYX_PRESENT_MODE", "fifo");
-            else if (presentMode != null && presentMode.contains("mailbox")) envVars.put("DISPLAYX_PRESENT_MODE", "mailbox");
-            else envVars.remove("DISPLAYX_PRESENT_MODE");
         }
 
         String dxwrapper = this.dxwrapper;

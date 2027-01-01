@@ -47,7 +47,6 @@ add_library(orion SHARED
         orion/renderer/egl.cpp
         orion/pulse_tap.cpp
         orion/renderer/renderer_jni.cpp
-        orion/renderer/displayx_server.cpp
         orion/renderer/shader.cpp
         orion/renderer/window.cpp
         orion/renderer/cursor.cpp
@@ -71,17 +70,6 @@ target_link_libraries(orion
         vulkan
         zerofg
 )
-
-# DisplayX: an Xlib/XCB WSI layer for Android (Pipetto-crypto/DisplayX). Built here and laid into
-# the container at launch when the player chose the DisplayX display server; it presents through
-# the displayx_server.cpp half of the orion library instead of the EGL compositor.
-add_library(displayx_layer SHARED
-        displayx/displayx_layer.cpp
-        displayx/id.cpp
-        displayx/logger.cpp
-)
-target_include_directories(displayx_layer PRIVATE displayx displayx/stubs)
-target_link_libraries(displayx_layer log android dl)
 
 # Fake evdev devices for controller emulation (loaded via LD_PRELOAD into the guest)
 add_library(fakeinput SHARED

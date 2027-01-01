@@ -100,7 +100,6 @@ private enum class Section(val title: String, val icon: ImageVector, val inGame:
 private object O {
     val name = Option("name")
     val screen = Option("screenSize", fallback = Container.DEFAULT_SCREEN_SIZE)
-    val displayBackend = Option("displayBackend", fallback = "egl")
     val stretch = Option("fullscreenStretched", fallback = "0")
     val filter = Option("eglConfig", "textureFilter", "linear")
     val surface = Option("eglConfig", "surfaceFormat", "bgra8")
@@ -519,12 +518,6 @@ private fun SetupEditor.DisplaySection(model: LibraryViewModel) {
                 this@DisplaySection.set(O.fake, typed)
             }
         }
-        Pick(
-            "Display server", O.displayBackend,
-            values("egl" to "EGL (Orion renderer)", "displayx" to "DisplayX (direct present)"),
-            detail = "DisplayX frames go through Orion's renderer, so upscalers, grading and the HUD keep working",
-            icon = Icons.Monitor,
-        )
         Switch("Stretch to the screen", O.stretch, "Fills the screen even when the shapes differ", icon = Icons.Stretch)
         Pick("Scaling", O.filter, values("linear" to "Smooth", "nearest" to "Sharp pixels"), icon = Icons.Pixels)
     }

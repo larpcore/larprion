@@ -1,5 +1,4 @@
 #include "egl.hpp"
-#include "displayx_server.hpp"
 #include "../cpu_map.h"
 
 #include <cstdio>
@@ -332,7 +331,7 @@ EGLBoolean EGLRenderer::drawFrame() {
         setScissorEnabled(false);
     }
     
-    EGLBoolean swapped = eglSwapBuffers(display, surface); displayx_frameSwapped();
+    EGLBoolean swapped = eglSwapBuffers(display, surface);
     recorder.flush(display, surface, context);
     return swapped;
 }
@@ -672,7 +671,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
                 }
             }
             presentScene(frameGen.realTexture(), sceneWidth, sceneHeight);
-            result = eglSwapBuffers(display, surface); displayx_frameSwapped();
+            result = eglSwapBuffers(display, surface);
             recorder.flush(display, surface, context);
             viewportNeedsUpdate = true;
             return true;
@@ -773,7 +772,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
     auto swap = [&](bool timed, clock::time_point when) {
         if (timed && presentationTime)
             presentationTime(display, surface, (EGLnsecsANDROID) std::chrono::duration_cast<std::chrono::nanoseconds>(when.time_since_epoch()).count());
-        result = eglSwapBuffers(display, surface); displayx_frameSwapped();
+        result = eglSwapBuffers(display, surface);
         recorder.flush(display, surface, context);
         fgShownSince++;
     };
@@ -1428,11 +1427,6 @@ void EGLRenderer::createEGLSurface(ANativeWindow *window) {
         return;
     }
 
-    if (displayX.load()) {
-        if (!displayx_start(this))
-            printf("DisplayX server did not start");
-    }
-
     glFrontFace(GL_CCW);
     glDisable(GL_CULL_FACE);
 
@@ -1800,74 +1794,6 @@ void EGLRenderer::reallocateTextureDirect(GLTexture *texture, AHardwareBuffer* h
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-bool EGLRenderer::displayxSetContent(uint32_t windowId, int drawableId, Drawable *drawable) {
-    auto window = windowManager ? windowManager->getWindow(static_cast<int>(windowId)) : nullptr;
-    if (!window) return false;
-    Drawable *old = nullptr;
-    {
-        std::lock_guard<std::mutex> dLock(window->directLock);
-        if (window->destroyed) return false;
-        window->externalContent.store(nullptr, std::memory_order_release);
-        auto &slot = window->directContents[drawableId];
-        if (slot) old = slot.release();
-        slot.reset(drawable);
-        window->externalContent.store(slot.get(), std::memory_order_release);
-    }
-    if (old) {
-        queueEvent([this, old] {
-            if (old->glTexture)
-                destroyTexture(old->glTexture.get());
-            delete old;
-        });
-    }
-    markContentUpdate(static_cast<int>(windowId), true);
-    displayx_notifyFrame(static_cast<int>(windowId));
-    requestRenderer();
-    return true;
-}
-
-bool EGLRenderer::displayxTouchContent(uint32_t windowId, int drawableId) {
-    auto window = windowManager ? windowManager->getWindow(static_cast<int>(windowId)) : nullptr;
-    if (!window) return false;
-    bool found = false;
-    {
-        std::lock_guard<std::mutex> dLock(window->directLock);
-        if (!window->destroyed) {
-            auto it = window->directContents.find(drawableId);
-            if (it != window->directContents.end() && it->second) {
-                window->externalContent.store(it->second.get(), std::memory_order_release);
-                found = true;
-            }
-        }
-    }
-    if (!found) return false;
-    markContentUpdate(static_cast<int>(windowId), true);
-    displayx_notifyFrame(static_cast<int>(windowId));
-    requestRenderer();
-    return true;
-}
-
-void EGLRenderer::displayxRemoveContent(uint32_t windowId, int drawableId) {
-    auto window = windowManager ? windowManager->getWindow(static_cast<int>(windowId)) : nullptr;
-    if (!window) return;
-    Drawable *old = nullptr;
-    {
-        std::lock_guard<std::mutex> dLock(window->directLock);
-        auto it = window->directContents.find(drawableId);
-        if (it == window->directContents.end()) return;
-        old = it->second.release();
-        window->directContents.erase(it);
-        if (window->externalContent.load(std::memory_order_relaxed) == old)
-            window->externalContent.store(nullptr, std::memory_order_release);
-    }
-    queueEvent([this, old] {
-        if (old->glTexture)
-            destroyTexture(old->glTexture.get());
-        delete old;
-    });
-    requestRenderer();
-}
-
 void EGLRenderer::destroyTexture(GLTexture* texture) {
     if (!texture) 
         return;
@@ -1889,7 +1815,6 @@ void EGLRenderer::destroyEGLSurface() {
 }
 
 void EGLRenderer::destroyEGLContext() {
-    displayx_stop();
     recorder.stop(display);
     frameGen.destroy();
     {

@@ -1,5 +1,4 @@
 #include "egl.hpp"
-#include "displayx_server.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -521,49 +520,6 @@ Java_com_orion_emu_widget_XServerView_nativeSetUpscaler(JNIEnv *env, jobject thi
     renderer.gsrSharpness = std::min(std::max(gsrSharpness, 0.5f), 1.5f);
     renderer.autoSharpen = autoSharpen != 0;
     renderer.upscaleQuality = std::min(std::max(upscaleQuality, 0), 2);
-    renderer.requestRenderer();
-}
-
-static jobject g_displayXActivity = nullptr;
-static jmethodID g_displayXFrameMethod = nullptr;
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_orion_emu_XServerDisplayActivity_nativeRegisterDisplayXFrameCallback(JNIEnv *env, jobject thiz) {
-    if (g_displayXActivity) env->DeleteGlobalRef(g_displayXActivity);
-    g_displayXActivity = env->NewGlobalRef(thiz);
-    jclass cls = env->GetObjectClass(thiz);
-    g_displayXFrameMethod = cls ? env->GetMethodID(cls, "onDisplayXFrame", "(I)V") : nullptr;
-    if (cls) env->DeleteLocalRef(cls);
-}
-
-/** Tells the activity a DisplayX frame was handed over, so the HUD's frame counter sees it. */
-void displayx_notifyFrame(int windowId) {
-    if (!g_displayXActivity || !g_displayXFrameMethod || !cache.vm) return;
-    JNIEnv *env = nullptr;
-    bool attached = false;
-    if (cache.vm->GetEnv((void **) &env, JNI_VERSION_1_6) != JNI_OK) {
-        if (cache.vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
-        attached = true;
-    }
-    env->CallVoidMethod(g_displayXActivity, g_displayXFrameMethod, windowId);
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    if (attached) cache.vm->DetachCurrentThread();
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_orion_emu_widget_XServerView_nativeSetDisplayXFpsLimit(JNIEnv *env, jobject thiz, jint framesPerSecond) {
-    (void) env;
-    (void) thiz;
-    displayx_setFpsLimit(framesPerSecond);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_orion_emu_widget_XServerView_nativeSetDisplayX(JNIEnv *env, jobject thiz, jboolean enabled) {
-    (void) env;
-    (void) thiz;
-    renderer.displayX = enabled != 0;
-    if (enabled) displayx_start(&renderer);
-    else displayx_stop();
     renderer.requestRenderer();
 }
 

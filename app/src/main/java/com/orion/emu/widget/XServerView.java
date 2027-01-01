@@ -276,10 +276,6 @@ public class XServerView extends SurfaceView implements SurfaceHolder.Callback, 
 
     /** The upscaler for windows shown larger than they are: 0 Snapdragon GSR 1, 1 NVIDIA NIS, 2 AMD FSR 1, 3 off, 4 auto. NIS sharpness 0..1, FSR RCAS sharpness in stops 0..1 (1 = no RCAS), GSR edge sharpness scale 0.5..1.5, and whether to sharpen near 1x. */
     public native void nativeSetUpscaler(int upscaler, float nisSharpness, float fsrSharpness, float gsrSharpness, boolean autoSharpen, int upscaleQuality);
-    /** DisplayX presents the game itself; the EGL renderer stands down while this is on. */
-    public native void nativeSetDisplayX(boolean enabled);
-    /** The frame limit, enforced by the DisplayX server on present completion. */
-    public native void nativeSetDisplayXFpsLimit(int framesPerSecond);
 
     /** The screen's refresh rate in hertz now. */
     public native void nativeSetRefreshRate(float hertz);
