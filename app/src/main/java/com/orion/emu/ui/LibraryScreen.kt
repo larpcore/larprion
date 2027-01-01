@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Dispatchers
@@ -497,6 +499,7 @@ private fun PosterCard(game: Game, fetching: Boolean, newer: Boolean, modifier: 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WideCard(
     game: Game, fetching: Boolean, newer: Boolean, modifier: Modifier, onClick: () -> Unit, status: TileStatus? = null,
