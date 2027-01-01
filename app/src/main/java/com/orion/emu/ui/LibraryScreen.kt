@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -47,6 +48,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -84,15 +90,30 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     var collecting by rememberSaveable { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
     val all = model.games
+    // My Games is only listed while something is installed, and is the default until the player chooses a shelf
+    val hasInstalled = all?.any { it.pending == null } ?: false
+    val shelves = remember(hasInstalled) {
+        buildList {
+            if (hasInstalled) add(SHELF_MY_GAMES to "My Games")
+            add(0 to "All"); add(1 to "Recent"); add(2 to "Favourites")
+        }
+    }
+    val shelfPos = shelves.indexOfFirst { it.first == model.shelf }.takeIf { it >= 0 } ?: 0
+    LaunchedEffect(all, hasInstalled) {
+        if (all == null) return@LaunchedEffect
+        if (!hasInstalled && model.shelf == SHELF_MY_GAMES) model.shelf = 0
+        else if (hasInstalled && !model.shelfChosen && model.shelf == 0) model.shelf = SHELF_MY_GAMES
+    }
     val epicDownloads by com.orion.emu.epic.EpicDownloads.state.collectAsState()
     val gogDownloads by com.orion.emu.gog.GogDownloads.state.collectAsState()
     val itchDownloads by com.orion.emu.itch.ItchDownloads.state.collectAsState()
     val steamDownloads by SteamDownloads.state.collectAsState()
-    val arranged = remember(all, model.shelf, term, searching, model.show, model.sort, model.installedFirst, model.tag, model.collection, model.collections) {
+    val arranged = remember(all, model.shelf, term, searching, model.show, model.sort, model.installedFirst, model.tag, model.collection, model.collections, model.myGamesOrder) {
         val list = LibraryView.arrange(all.orEmpty().filter { !searching || it.name.contains(term.trim(), ignoreCase = true) }, model.show, model.sort, model.installedFirst, model.tag, model.members)
         when (model.shelf) {
             1 -> list.filter { it.info.lastPlayed > 0 }.sortedByDescending { it.info.lastPlayed }
             2 -> list.filter { it.info.favourite }
+            SHELF_MY_GAMES -> LibraryView.inOrder(list.filter { it.pending == null }, model.myGamesOrder)
             else -> list
         }
     }
@@ -127,8 +148,10 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
         moving?.let { game.id to it }
     }.toMap()
     // they go on top, the moving ones first; the sort is stable, so everything else keeps its order
-    val shown = remember(arranged, downloading) {
-        arranged.sortedBy { when (downloading[it.id]) { true -> 0; false -> 1; null -> 2 } }
+    // (in My Games the player's own arrangement stands instead, downloads included)
+    val shown = remember(arranged, downloading, model.shelf) {
+        if (model.shelf == SHELF_MY_GAMES) arranged
+        else arranged.sortedBy { when (downloading[it.id]) { true -> 0; false -> 1; null -> 2 } }
     }
     // a cover screen has no room for the card above the list
     val smallest = LocalScreenful.current.tiny
@@ -156,12 +179,45 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     val scope = rememberCoroutineScope()
     val toTop = { scope.launch { grid.scrollToItem(0) }; Unit }
     val choose = { shelf: Int ->
+        model.shelfChosen = true
         model.shelf = shelf
         toTop()
     }
+    val pickShelf = { pos: Int -> shelves.getOrNull(pos)?.let { choose(it.first) }; Unit }
     val startOn = model.lastOpened?.takeIf { id -> shown.any { it.id == id } }
     var held by remember { mutableStateOf<Pair<String, Game>?>(null) }
     val watch = { place: String, game: Game -> Modifier.onFocusChanged { if (it.hasFocus) held = place to game else if (held?.first == place) held = null } }
+    // arranging My Games: press and hold a card and drag it; crossing another card swaps them, and the order is kept
+    val myGames = model.shelf == SHELF_MY_GAMES
+    val draggable = myGames && !searching && model.show == LibraryShow.ALL && model.tag == null && model.collection == null
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    val shownNow by rememberUpdatedState(shown)
+    val endDrag = { dragId = null; dragOffset = Offset.Zero; Unit }
+    val dragMove = { change: PointerInputChange, amount: Offset, id: String ->
+        if (dragId == id) {
+            change.consume()
+            dragOffset += amount
+            val items = grid.layoutInfo.visibleItemsInfo
+            val dragged = items.firstOrNull { it.key == id }
+            if (dragged != null) {
+                val cx = dragged.offset.x + dragOffset.x + dragged.size.width / 2f
+                val cy = dragged.offset.y + dragOffset.y + dragged.size.height / 2f
+                val target = items.firstOrNull { it.key != id && cx >= it.offset.x && cx < it.offset.x + it.size.width && cy >= it.offset.y && cy < it.offset.y + it.size.height }
+                if (target != null) {
+                    val list = shownNow
+                    val from = list.indexOfFirst { it.id == id }
+                    val to = list.indexOfFirst { it.id == target.key }
+                    if (from >= 0 && to >= 0 && from != to) {
+                        // keep the card under the finger: its slot is about to move by the target's offset delta
+                        dragOffset = Offset(dragOffset.x - (target.offset.x - dragged.offset.x), dragOffset.y - (target.offset.y - dragged.offset.y))
+                        model.arrangeMyGames(list.map { it.id }.toMutableList().apply { add(to, removeAt(from)) })
+                    }
+                }
+            }
+        }
+        Unit
+    }
     val search = remember { FocusRequester() }
     val closeSearch = {
         searching = false
@@ -187,8 +243,8 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
             PadButton(KeyEvent.KEYCODE_BUTTON_START) { act() }
         }
     }
-    PadButton(KeyEvent.KEYCODE_BUTTON_L2) { choose((model.shelf - 1).coerceAtLeast(0)) }
-    PadButton(KeyEvent.KEYCODE_BUTTON_R2) { choose((model.shelf + 1).coerceAtMost(SHELVES.lastIndex)) }
+    PadButton(KeyEvent.KEYCODE_BUTTON_L2) { pickShelf((shelfPos - 1).coerceAtLeast(0)) }
+    PadButton(KeyEvent.KEYCODE_BUTTON_R2) { pickShelf((shelfPos + 1).coerceAtMost(shelves.lastIndex)) }
 
     if (arranging) GlassDialog("Sort and filter", { arranging = false }) {
         SettingRow("Show", value = model.show.title, icon = Icons.Eye, onClick = { arranging = false; showing = true })
@@ -240,14 +296,14 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
         header = {
             val tally = all?.let { if ((searching && term.isNotBlank()) || model.show != LibraryShow.ALL || model.tag != null || model.collection != null) "${shown.size} of ${it.size}" else it.size.toString() }
             ScreenTitle("Library", tally = tally.takeUnless { screen.tiny }) {
-                if (oneLine) Segmented(SHELVES, model.shelf, Modifier.width(340.dp), choose)
+                if (oneLine) Segmented(shelves.map { it.second }, shelfPos, Modifier.width(420.dp), pickShelf)
                 RoundButton(if (searching) Icons.Close else Icons.Search, "Search", onClick = {
                     searching = !searching
                     if (!searching) term = ""
                     toTop()
                 })
                 RoundButton(Icons.Sliders, "Sort and filter", onClick = { arranging = true })
-                RoundButton(if (model.wide) Icons.Posters else Icons.Wide, if (model.wide) "Show tall covers" else "Show wide covers", onClick = { model.showWide(!model.wide) })
+                if (!myGames) RoundButton(if (model.wide) Icons.Posters else Icons.Wide, if (model.wide) "Show tall covers" else "Show wide covers", onClick = { model.showWide(!model.wide) })
             }
             AnimatedVisibility(searching, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 GlassField(term, { term = it; toTop() }, "Search your games", Modifier.padding(top = 4.dp, bottom = 4.dp).focusRequester(search), icon = Icons.Search)
@@ -274,11 +330,11 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
                     toTop()
                 }
             }
-            if (!oneLine) Segmented(SHELVES, model.shelf, Modifier.align(Alignment.Start).widthIn(max = 420.dp).fillMaxWidth(), choose)
+            if (!oneLine) Segmented(shelves.map { it.second }, shelfPos, Modifier.align(Alignment.Start).widthIn(max = 420.dp).fillMaxWidth(), pickShelf)
         },
     ) { inner ->
     LazyVerticalGrid(
-        GridCells.Adaptive(if (model.wide) screen.banner else screen.poster), Modifier.fillMaxSize(), state = grid, contentPadding = inner,
+        if (myGames) GridCells.Fixed(2) else GridCells.Adaptive(if (model.wide) screen.banner else screen.poster), Modifier.fillMaxSize(), state = grid, contentPadding = inner,
         horizontalArrangement = Arrangement.spacedBy(if (screen.tiny) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(if (screen.tiny) 12.dp else 18.dp),
     ) {
         if (missing != null) item(key = "offline", span = { GridItemSpan(maxLineSpan) }) {
@@ -294,8 +350,8 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
         if (all != null && shown.isEmpty()) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
             if (all.isEmpty()) Empty("No games yet", "Pick a program on your phone and Orion finds its name and cover.", "Add a game") { model.open(Screen.Add) }
             else Empty(
-                if (searching) "Nothing matches" else if (model.shelf == 1) "Nothing played yet" else if (model.show != LibraryShow.ALL || model.tag != null || model.collection != null) "Nothing here" else "No favourites yet",
-                if (searching) "Try another name." else if (model.shelf == 1) "Games you start show up here."
+                if (searching) "Nothing matches" else if (model.shelf == 1) "Nothing played yet" else if (model.shelf == SHELF_MY_GAMES && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) "No installed games" else if (model.show != LibraryShow.ALL || model.tag != null || model.collection != null) "Nothing here" else "No favourites yet",
+                if (searching) "Try another name." else if (model.shelf == 1) "Games you start show up here." else if (model.shelf == SHELF_MY_GAMES && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) "Games you install show up here. Press and hold a card to arrange them."
                 else if (model.collection != null && model.tag != null) "No game in this collection has the tag \"${model.tag}\"."
                 else if (model.tag != null) "No game here has the tag \"${model.tag}\"."
                 else if (model.collection != null) "No game is in this collection yet. Tap Edit, then Games in it."
@@ -303,10 +359,20 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
                 else "Tap the star on a game's page.",
             )
         }
-        itemsIndexed(shown, key = { _, game -> game.id }, contentType = { _, _ -> if (model.wide) "wide" else "tall" }) { index, game ->
+        itemsIndexed(shown, key = { _, game -> game.id }, contentType = { _, _ -> if (myGames || model.wide) "wide" else "tall" }) { index, game ->
             val open = { model.lastOpened = game.id; model.open(Screen.GamePage(game.id)) }
             val first = startOn == game.id || startOn == null && featured == null && index == 0
             val place = Modifier.animateItem().arrive(entering && !model.arrived, index).then(watch(game.id, game)).padStart(first)
+            val drag = if (draggable) Modifier.pointerInput(game.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragId = game.id; dragOffset = Offset.Zero },
+                    onDrag = { change, amount -> dragMove(change, amount, game.id) },
+                    onDragEnd = { endDrag() }, onDragCancel = endDrag,
+                )
+            } else Modifier
+            // the held card rides above the others, following the finger
+            val lifted = if (dragId == game.id) Modifier.graphicsLayer { translationX = dragOffset.x; translationY = dragOffset.y }.zIndex(1f) else Modifier
+            val cardPlace = place.then(drag).then(lifted)
             val newer = game.steamApp in model.updates
             // a game that is not installed: what it is called in its store, how big it is, how far its download is
             val status = if (game.pending == null) null else {
@@ -326,7 +392,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
                 model.wantArt(game)
                 model.wantSize(game)
             }
-            if (model.wide) WideCard(game, model.fetching[game.id] == true, newer, place, open, status)
+            if (myGames || model.wide) WideCard(game, model.fetching[game.id] == true, newer, cardPlace, open, status, draggable = draggable)
             else PosterCard(game, model.fetching[game.id] == true, newer, place, open, status)
         }
     }
@@ -338,7 +404,8 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     }
 }
 
-private val SHELVES = listOf("All", "Recent", "Favourites")
+/** Shelves are numbered as they were (0 All, 1 Recent, 2 Favourites); My Games is the one added beside All. */
+private const val SHELF_MY_GAMES = 3
 
 @Composable
 private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean, onOpen: () -> Unit, onPlay: () -> Unit) {
@@ -406,7 +473,7 @@ private fun PosterCard(game: Game, fetching: Boolean, newer: Boolean, modifier: 
 }
 
 @Composable
-private fun WideCard(game: Game, fetching: Boolean, newer: Boolean, modifier: Modifier, onClick: () -> Unit, status: TileStatus? = null) {
+private fun WideCard(game: Game, fetching: Boolean, newer: Boolean, modifier: Modifier, onClick: () -> Unit, status: TileStatus? = null, draggable: Boolean = false) {
     Column(modifier.pressable(onClick = onClick)) {
         val shape = RoundedCornerShape(20.dp)
         Box(Modifier.fillMaxWidth().aspectRatio(616f / 353f).sharedArt("wide-${game.id}").shadow(14.dp, shape).clip(shape)) {
@@ -422,6 +489,10 @@ private fun WideCard(game: Game, fetching: Boolean, newer: Boolean, modifier: Mo
             }
             Edge(shape)
             Badges(game, fetching, newer, status)
+            if (draggable) Box(
+                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color(0xA6101012)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Drag, "Drag to arrange", Modifier.size(17.dp), tint = Ink) }
         }
         Caption(game, status)
     }

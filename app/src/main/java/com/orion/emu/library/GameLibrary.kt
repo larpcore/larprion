@@ -215,6 +215,11 @@ class GameLibrary(context: Context) {
         get() = prefs.getBoolean(KEY_WIDE, false)
         set(value) = prefs.edit().putBoolean(KEY_WIDE, value).apply()
 
+    /** The player's arrangement of their installed games (My Games), as game ids in order; one per line. */
+    var myGamesOrder: List<String>
+        get() = prefs.getString("my_games_order", null)?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+        set(value) = prefs.edit().putString("my_games_order", value.joinToString("\n")).apply()
+
     fun finder() = ArtFinder(BuildConfig.SGDB_KEY)
 
     /** Whether the system files are unpacked and every pack that games need is here. Not for the main thread. */
