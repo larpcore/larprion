@@ -292,7 +292,7 @@ EGLBoolean EGLRenderer::drawFrame() {
         return generated;
     
     // a single opaque window that fills the visible area covers every pixel, so the frame does not need clearing (or blending)
-    const bool fullCover = firstWindowCoversVisibleArea();
+    const bool fullCover = false;   // as in Orion: always clear and blend
     if (!fullCover)
         glClear(GL_COLOR_BUFFER_BIT);
     prepareDisplayTransform();
@@ -413,8 +413,6 @@ bool EGLRenderer::firstWindowCoversVisibleArea(bool ignoreTransform) {
 }
 
 void EGLRenderer::setViewport(int x, int y, int width, int height) {
-    if (viewportKnown && viewportX == x && viewportY == y && viewportWidth == width && viewportHeight == height)
-        return;
     glViewport(x, y, width, height);
     viewportX = x;
     viewportY = y;
@@ -424,8 +422,6 @@ void EGLRenderer::setViewport(int x, int y, int width, int height) {
 }
 
 void EGLRenderer::setScissorEnabled(bool enabled) {
-    if (scissorEnabled == enabled)
-        return;
     if (enabled)
         glEnable(GL_SCISSOR_TEST);
     else
@@ -434,8 +430,6 @@ void EGLRenderer::setScissorEnabled(bool enabled) {
 }
 
 void EGLRenderer::setBlendEnabled(bool enabled) {
-    if (blendEnabled == enabled)
-        return;
     if (enabled)
         glEnable(GL_BLEND);
     else
@@ -746,7 +740,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFramebuffer);
     drawFramebuffer = sceneFramebuffer;
     setViewport(0, 0, sceneWidth, sceneHeight);
-    const bool sceneFullCover = firstWindowCoversVisibleArea(true);
+    const bool sceneFullCover = false;
     if (!sceneFullCover)
         glClear(GL_COLOR_BUFFER_BIT);
     XForm::identity(tmpXForm2);
@@ -777,7 +771,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
         fgShownSince++;
     };
 
-    if (!pair || hitch) {
+    if (!pair || (hitch && !fgForce.load())) {
         presentScene(frameGen.realTexture(), sceneWidth, sceneHeight);
         swap(false, {});
         fgPhase = 0;

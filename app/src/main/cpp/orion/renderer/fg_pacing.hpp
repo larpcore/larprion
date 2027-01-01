@@ -59,8 +59,8 @@ constexpr double kMinHeldRatio = 1.5;
 // alone, or a game near the display's rate would be given frames that slow it down and so call for more of them.
 // `force` (the player's choice): the display's rate is no limit either, the setting is pushed as far as the engine goes (4 per game frame).
 inline double ratioFor(double interval, double refresh, const Settings &s, double cap, bool generating, double reference = 0, bool force = false) {
-    if (interval <= 0 || interval > 0.100)       // a stall, a menu or a loading screen is not motion to interpolate
-        return 0;
+    if (interval <= 0) return 0;                  // without a measured pace, there is no pair to schedule
+    if (!force && interval > 0.100) return 0;    // normally skip stalls, loading and sustained rates below 10 FPS
     if (reference > 0)
         interval = std::min(interval, reference);
     double display = force ? 4.0 : (refresh >= 30.0 ? refresh : 60.0) * interval;
