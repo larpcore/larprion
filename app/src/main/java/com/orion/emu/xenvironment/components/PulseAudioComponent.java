@@ -457,7 +457,8 @@ public class PulseAudioComponent extends EnvironmentComponent implements com.ori
                 + " --daemonize=false"
                 + " --use-pid-file=false"
                 + " --exit-idle-time=-1"
-                + " --log-level=info --log-target=file:" + new File(workingDir, "pulse.log").getAbsolutePath();
+                + " --log-level=" + (com.orion.emu.library.DiagnosticsStore.INSTANCE.getActiveDebugCapture() ? "info" : "warning")
+                + " --log-target=file:" + new File(workingDir, "pulse.log").getAbsolutePath();
 
         return ProcessHelper.exec(command, daemonEnv.toStringArray(), workingDir);
     }

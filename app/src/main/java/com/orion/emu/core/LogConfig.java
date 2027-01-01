@@ -79,6 +79,13 @@ public final class LogConfig {
      * that can write their own file are told to, and [stamp] makes the file names of one run.
      */
     public void apply(EnvVars env, File folder, String stamp) {
+        apply(env, folder, stamp, false);
+    }
+
+    /**
+     * Same as {@link #apply(EnvVars, File, String)}, plus optional one-shot debug capture for subsystems left at defaults.
+     */
+    public void apply(EnvVars env, File folder, String stamp, boolean debugCapture) {
         if (off()) {
             for (String name : LOG_VARIABLES) env.remove(name);
             env.put("WINEDEBUG", "-all");
@@ -150,13 +157,23 @@ public final class LogConfig {
             env.put("BOX64_SHOWBT", "1");
         }
 
+        if (debugCapture) {
+            if (get("wine").equals("default") && !env.has("WINEDEBUG")) env.put("WINEDEBUG", "err+all");
+            if (dxvk.equals("default") && !env.has("DXVK_LOG_LEVEL")) env.put("DXVK_LOG_LEVEL", "err");
+            if (vkd3d.equals("default") && !env.has("VKD3D_DEBUG")) env.put("VKD3D_DEBUG", "err");
+            if (get("wrapper").equals("default") && !env.has("WRAPPER_LOG_LEVEL")) env.put("WRAPPER_LOG_LEVEL", "info,error");
+            if (!env.has("BANNER_AUDIO_DIRECT_LOG")) env.put("BANNER_AUDIO_DIRECT_LOG", "1");
+            if (!env.has("BOX64_SHOWSEGV")) env.put("BOX64_SHOWSEGV", "1");
+            if (!env.has("BOX64_SHOWBT")) env.put("BOX64_SHOWBT", "1");
+        }
+
         // the programs that can write their own file are sent to the Orion folder's logs
-        if (get("files").equals("1") && folder != null) {
+        if ((get("files").equals("1") || debugCapture) && folder != null) {
             String dir = folder.getAbsolutePath();
-            env.put("DXVK_LOG_PATH", dir);
-            env.put("VKD3D_LOG_FILE", dir + "/vkd3d_" + stamp + ".log");
-            env.put("DXMALI_LOGFILE", dir + "/dxml_" + stamp + ".log");
-            env.put("WRAPPER_LOG_FILE", dir + "/wrapper_" + stamp + ".log");
+            if (!dxvk.equals("none") && !env.has("DXVK_LOG_PATH")) env.put("DXVK_LOG_PATH", dir);
+            if (!vkd3d.equals("none") && !env.has("VKD3D_LOG_FILE")) env.put("VKD3D_LOG_FILE", dir + "/vkd3d_" + stamp + ".log");
+            if (!dxml.equals("off") && !env.has("DXMALI_LOGFILE")) env.put("DXMALI_LOGFILE", dir + "/dxml_" + stamp + ".log");
+            if (!get("wrapper").equals("off") && !env.has("WRAPPER_LOG_FILE")) env.put("WRAPPER_LOG_FILE", dir + "/wrapper_" + stamp + ".log");
         }
     }
 }

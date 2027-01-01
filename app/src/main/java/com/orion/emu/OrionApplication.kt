@@ -20,6 +20,7 @@ class OrionApplication : Application(), ImageLoaderFactory {
         instance = this
         DirectAudioSupport.init(this)
         Reports.install(this)
+        com.orion.emu.library.DiagnosticsStore.install(this)
         Tr.init(this)
     }
 

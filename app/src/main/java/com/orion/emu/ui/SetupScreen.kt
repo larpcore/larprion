@@ -298,7 +298,7 @@ private fun Page(model: LibraryViewModel, host: Host, editor: SetupEditor, engin
                             Section.SOUND -> editor.SoundSection(model, host)
                             Section.PROCESSOR -> editor.ProcessorSection()
                             Section.WINE -> editor.WineSection(model, host)
-                            Section.LOGS -> editor.LogSection()
+                            Section.LOGS -> editor.LogSection { model.open(Screen.LogManager) }
                             Section.DRIVES -> editor.DriveSection()
                             Section.VARIABLES -> editor.VariableSection()
                         }
@@ -968,9 +968,19 @@ private val VKD3D_LEVELS = values(
 )
 
 @Composable
-private fun SetupEditor.LogSection() {
+internal fun SetupEditor.LogSection(onOpenLogManager: (() -> Unit)? = null) {
     val off = this[O.log("off", "0")] == "1"
     val wrapper = this[O.wrapper]
+    if (onOpenLogManager != null) {
+        SettingsGroup("Log manager") {
+            SettingRow(
+                "Open Log Manager",
+                detail = "Inspect crashed or erroring features, toggle next-run debug logs, or share Orion/logs as .zip",
+                icon = Icons.Log,
+                onClick = onOpenLogManager,
+            )
+        }
+    }
     SettingsGroup("Logging") {
         Switch(
             "No logging at all", O.log("off", "0"), "Nothing is logged for this one: no log page, no files, nothing kept for a crash report, whatever else is set",

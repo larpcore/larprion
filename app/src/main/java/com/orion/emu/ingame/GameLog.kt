@@ -23,8 +23,9 @@ class GameLog(context: Context, executable: String) : Callback<String> {
     private val lock = Any()
     private val lines = ArrayDeque<LogLine>()
     private var copy: List<LogLine>? = emptyList()
+    val logFile: File = file(context, executable)
     private var writer: BufferedWriter? = try {
-        BufferedWriter(FileWriter(file(context, executable)))
+        BufferedWriter(FileWriter(logFile))
     } catch (e: IOException) {
         null
     }

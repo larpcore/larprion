@@ -495,6 +495,10 @@ fun SettingRow(
     variable: String? = null,
     /** A small mark right after the name, such as "Official". */
     tag: String? = null,
+    /** Lights the line's icon tile, as [own] does, without the way back. */
+    iconLit: Boolean = false,
+    /** Keeps a trailing switch focusable even though the row itself is clickable. */
+    focusToggleAtTrailing: Boolean = false,
 ) {
     val tight = LocalInDialog.current
     val pad = LocalPadScope.current
@@ -505,10 +509,10 @@ fun SettingRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (mark != null) {
-            MarkTile(mark, lit = own != null)
+            MarkTile(mark, lit = iconLit || own != null)
             Spacer(Modifier.width(12.dp))
         } else if (icon != null) {
-            IconTile(icon, lit = own != null)
+            IconTile(icon, lit = iconLit || own != null)
             Spacer(Modifier.width(12.dp))
         } else Spacer(Modifier.width(if (tight) 2.dp else 4.dp))
         NameAndValue(title, value, detail, variable, if (own != null) Amber else InkSoft, Modifier.weight(1f), tag)
@@ -519,7 +523,7 @@ fun SettingRow(
         if (trailing != null) {
             Spacer(Modifier.width(10.dp))
             // the row itself flips/presses, so a trailing toggle inside it is not a second focus stop
-            CompositionLocalProvider(LocalToggleFocusable provides (onClick == null)) { trailing() }
+            CompositionLocalProvider(LocalToggleFocusable provides (onClick == null || focusToggleAtTrailing)) { trailing() }
         } else if (onClick != null) {
             Icon(Icons.Forward, null, Modifier.size(18.dp), tint = InkFaint)
         }
