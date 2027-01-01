@@ -12,7 +12,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -48,7 +50,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.orion.emu.library.Game
+import com.orion.emu.library.GameSettings
 import com.orion.emu.library.LibraryStore
 import com.orion.emu.library.Store
 
@@ -188,7 +193,8 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     val startOn = model.lastOpened?.takeIf { id -> shown.any { it.id == id } }
     var held by remember { mutableStateOf<Pair<String, Game>?>(null) }
     val watch = { place: String, game: Game -> Modifier.onFocusChanged { if (it.hasFocus) held = place to game else if (held?.first == place) held = null } }
-    // arranging My Games: press and hold a card and drag it; crossing another card swaps them, and the order is kept
+    // arranging My Games: drag a card by its handle badge; crossing another card swaps them, and the order is kept
+    // (pressing and holding the card itself opens the game's menu instead)
     val myGames = model.shelf == SHELF_MY_GAMES
     val draggable = myGames && !searching && model.show == LibraryShow.ALL && model.tag == null && model.collection == null
     var dragId by remember { mutableStateOf<String?>(null) }
@@ -218,6 +224,12 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
             }
         }
         Unit
+    }
+    // the game's own menu (the three dots on its page), opened by pressing and holding a My Games card
+    var menuGame by remember { mutableStateOf<Game?>(null) }
+    var menuSheet by remember { mutableStateOf(Sheet.NONE) }
+    val menuSettings by produceState<GameSettings?>(null, menuGame?.id, model.revision) {
+        value = menuGame?.let { if (it.pending != null) null else withContext(Dispatchers.IO) { model.library.settings(it) } }
     }
     val search = remember { FocusRequester() }
     val closeSearch = {
@@ -292,6 +304,13 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
         toTop()
     }
 
+    menuGame?.let { game ->
+        Sheets(model, host, game, menuSettings, menuSheet) { picked ->
+            menuSheet = picked
+            if (picked == Sheet.NONE) menuGame = null
+        }
+    }
+
     PinnedPage(
         padding, scrolled = { grid.canScrollBackward },
         header = {
@@ -352,7 +371,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
             if (all.isEmpty()) Empty("No games yet", "Pick a program on your phone and Orion finds its name and cover.", "Add a game") { model.open(Screen.Add) }
             else Empty(
                 if (searching) "Nothing matches" else if (model.shelf == 1) "Nothing played yet" else if (model.shelf == SHELF_MY_GAMES && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) "No installed games" else if (model.show != LibraryShow.ALL || model.tag != null || model.collection != null) "Nothing here" else "No favourites yet",
-                if (searching) "Try another name." else if (model.shelf == 1) "Games you start show up here." else if (model.shelf == SHELF_MY_GAMES && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) "Games you install show up here. Press and hold a card to arrange them."
+                if (searching) "Try another name." else if (model.shelf == 1) "Games you start show up here." else if (model.shelf == SHELF_MY_GAMES && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) "Games you install show up here. Drag a card by its handle to arrange them; press and hold a card for its menu."
                 else if (model.collection != null && model.tag != null) "No game in this collection has the tag \"${model.tag}\"."
                 else if (model.tag != null) "No game here has the tag \"${model.tag}\"."
                 else if (model.collection != null) "No game is in this collection yet. Tap Edit, then Games in it."
@@ -364,8 +383,9 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
             val open = { model.lastOpened = game.id; model.open(Screen.GamePage(game.id)) }
             val first = startOn == game.id || startOn == null && featured == null && index == 0
             val place = Modifier.animateItem().arrive(entering && !model.arrived, index).then(watch(game.id, game)).padStart(first)
-            val drag = if (draggable) Modifier.pointerInput(game.id) {
-                detectDragGesturesAfterLongPress(
+            // dragging starts from the card's handle badge, so that pressing and holding the card can open its menu
+            val handleDrag = if (draggable) Modifier.pointerInput(game.id) {
+                detectDragGestures(
                     onDragStart = { dragId = game.id; dragOffset = Offset.Zero },
                     onDrag = { change, amount -> dragMove(change, amount, game.id) },
                     onDragEnd = { endDrag() }, onDragCancel = endDrag,
@@ -373,7 +393,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
             } else Modifier
             // the held card rides above the others, following the finger
             val lifted = if (dragId == game.id) Modifier.graphicsLayer { translationX = dragOffset.x; translationY = dragOffset.y }.zIndex(1f) else Modifier
-            val cardPlace = place.then(drag).then(lifted)
+            val cardPlace = place.then(lifted)
             val newer = game.steamApp in model.updates
             // a game that is not installed: what it is called in its store, how big it is, how far its download is
             val status = if (game.pending == null) null else {
@@ -393,7 +413,11 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
                 model.wantArt(game)
                 model.wantSize(game)
             }
-            if (myGames || model.wide) WideCard(game, model.fetching[game.id] == true, newer, cardPlace, open, status, draggable = draggable)
+            if (myGames || model.wide) WideCard(
+                game, model.fetching[game.id] == true, newer, cardPlace, open, status,
+                draggable = draggable, handleDrag = handleDrag,
+                onLongClick = if (myGames) ({ menuGame = game; menuSheet = Sheet.MENU }) else null,
+            )
             else PosterCard(game, model.fetching[game.id] == true, newer, place, open, status)
         }
     }
@@ -474,8 +498,11 @@ private fun PosterCard(game: Game, fetching: Boolean, newer: Boolean, modifier: 
 }
 
 @Composable
-private fun WideCard(game: Game, fetching: Boolean, newer: Boolean, modifier: Modifier, onClick: () -> Unit, status: TileStatus? = null, draggable: Boolean = false) {
-    Column(modifier.pressable(onClick = onClick)) {
+private fun WideCard(
+    game: Game, fetching: Boolean, newer: Boolean, modifier: Modifier, onClick: () -> Unit, status: TileStatus? = null,
+    draggable: Boolean = false, handleDrag: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
+) {
+    Column(if (onLongClick != null) modifier.combinedClickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick, onLongClick = onLongClick) else modifier.pressable(onClick = onClick)) {
         val shape = RoundedCornerShape(20.dp)
         Box(Modifier.fillMaxWidth().aspectRatio(616f / 353f).sharedArt("wide-${game.id}").shadow(14.dp, shape).clip(shape)) {
             val picture = game.wide ?: game.hero
@@ -491,7 +518,7 @@ private fun WideCard(game: Game, fetching: Boolean, newer: Boolean, modifier: Mo
             Edge(shape)
             Badges(game, fetching, newer, status)
             if (draggable) Box(
-                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color(0xA6101012)),
+                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color(0xA6101012)).then(handleDrag),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Drag, "Drag to arrange", Modifier.size(17.dp), tint = Ink) }
         }

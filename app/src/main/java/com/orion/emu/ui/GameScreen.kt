@@ -92,7 +92,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class Sheet { NONE, MENU, CONTAINER, RESOLUTION, LIMIT, WRAPPER, DXML_NOTICE, DXML_NEEDS_ORION, CONTROLS, ARGUMENTS, SEARCH, RENAME, REMOVE, DELETE, TRAILER, FORGET, DXML_OVERLAY, DXVK_OVERLAY, DRIVE, CUSTOM, TAGS, COLLECTIONS }
+internal enum class Sheet { NONE, MENU, CONTAINER, RESOLUTION, LIMIT, WRAPPER, DXML_NOTICE, DXML_NEEDS_ORION, CONTROLS, ARGUMENTS, SEARCH, RENAME, REMOVE, DELETE, TRAILER, FORGET, DXML_OVERLAY, DXVK_OVERLAY, DRIVE, CUSTOM, TAGS, COLLECTIONS, EXE }
 
 /** The parts of a game's page that are read from files. */
 class PageFacts(val settings: GameSettings?, val achievements: String?, val offline: SteamOffline.State?, val backups: Int?, val place: GamePlace) {
@@ -616,12 +616,13 @@ private fun Panel(model: LibraryViewModel, host: Host, game: Game, settings: Gam
 internal fun placeText(context: Context, file: File): String = StorageVolumes.placeLabel(context, file)
 
 @Composable
-private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: GameSettings?, sheet: Sheet, onSheet: (Sheet) -> Unit) {
+internal fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: GameSettings?, sheet: Sheet, onSheet: (Sheet) -> Unit) {
     val close = { onSheet(Sheet.NONE) }
     fun save(change: (GameSettings) -> GameSettings) {
         if (settings != null) model.saveSettings(game, settings, change(settings))
         close()
     }
+    val canExe = remember(game.id, model.revision, sheet) { sheet == Sheet.MENU && game.pending == null && model.canChangeExe(game) }
     when (sheet) {
         Sheet.NONE -> {}
         Sheet.MENU -> GlassDialog(game.name, close) {
@@ -638,6 +639,10 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
             )
             if (game.pending == null) {
                 SettingRow("Rename", onClick = { onSheet(Sheet.RENAME) }, icon = Icons.Pencil)
+                if (canExe) SettingRow(
+                    "Change exe", detail = game.program?.let { "Now: ${it.name}" } ?: "Choose the program that starts this game",
+                    onClick = { onSheet(Sheet.EXE) }, icon = Icons.File,
+                )
                 SettingRow("Move to another container", onClick = { onSheet(Sheet.CONTAINER) }, icon = Icons.Move)
                 val place = rememberPlace(model, game)
                 if (game.program != null && game.program.isFile && place != GamePlace.UNKNOWN) SettingRow(
@@ -659,6 +664,21 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
                     onClick = { onSheet(Sheet.DELETE) }, icon = Icons.Trash,
                 )
             }
+        }
+        Sheet.EXE -> if (!model.fileAccess) GlassDialog(
+            "Change exe", close,
+            actions = {
+                ButtonRow {
+                    GlassButton("Cancel", onClick = close)
+                    GlassButton("Allow file access") { close(); host.requestFileAccess() }
+                }
+            },
+        ) {
+            Text("Orion needs to see your files to choose a new program.", Modifier.padding(horizontal = 6.dp, vertical = 5.dp), color = InkSoft)
+        }
+        else ExePickerDialog(game.program, close) { picked ->
+            close()
+            model.changeExe(game, picked)
         }
         Sheet.CONTAINER -> ContainerPicker(model.containers, ContainerChoice.Existing(game.containerId), automatic = false, game.name, close) {
             close()

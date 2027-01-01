@@ -302,6 +302,50 @@ fun FolderDialog(initial: String?, onDismiss: () -> Unit, onPick: (String) -> Un
     }
 }
 
+/** A program (.exe) of the phone, found by walking to it: folders to walk into, exe files to pick. */
+@Composable
+fun ExePickerDialog(initial: File?, onDismiss: () -> Unit, onPick: (File) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val roots = remember { storageRoots(context) }
+    var folder by remember(initial) { mutableStateOf(initial?.parentFile?.takeIf { it.isDirectory } ?: roots.first().second) }
+    val inside by produceState<List<File>?>(null, folder) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            folder.listFiles()?.filter { it.isDirectory || it.extension.equals("exe", true) }
+                ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })).orEmpty()
+        }
+    }
+    GlassDialog(
+        "Change exe", onDismiss, scrolls = false,
+        actions = {
+            ButtonRow {
+                GlassButton("Cancel", onClick = onDismiss)
+            }
+        },
+    ) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            roots.forEach { (name, root) -> GlassButton(name, icon = Icons.Folder, tint = if (folder == root) Amber else Ink) { folder = root } }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (roots.none { it.second == folder }) {
+                RoundButton(Icons.Back, "Up one folder", size = 34.dp) { folder.parentFile?.let { folder = it } }
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(folder.path, color = InkSoft, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(6.dp))
+        val list = inside
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)) {
+            if (list != null && list.isEmpty()) item { Text("No folders or exe files inside this one.", Modifier.padding(14.dp), color = InkFaint) }
+            items(list.orEmpty(), key = { it.path }) { entry ->
+                if (entry.isDirectory) SettingRow(entry.name, onClick = { folder = entry }, icon = Icons.Open)
+                else SettingRow(entry.name, detail = "exe", onClick = { onPick(entry) }, icon = Icons.File)
+            }
+        }
+    }
+}
+
 /** Asked before a game's own settings are thrown away: one touch must not do that. */
 @Composable
 fun ForgetDialog(game: String, onDismiss: () -> Unit, onForget: () -> Unit) {

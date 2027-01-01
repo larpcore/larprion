@@ -473,6 +473,25 @@ class GameLibrary(context: Context) {
         return game.shortcut.isFile && game.shortcut.readLines().any { DosPaths.retargeted(it, program.name, "C:\\x") != null }
     }
 
+    /** Points a game at a different program the player chose (Change exe), whatever its name. */
+    fun changeExe(game: Game, program: File) {
+        val old = game.program ?: error("This game has no program to change from.")
+        val container = checkNotNull(ContainerManager(app).getContainerById(game.containerId)) { "The game's container is not there" }
+        val dos = reach(container, program)
+        var found = false
+        val text = game.shortcut.readLines().joinToString("") { line ->
+            val next = DosPaths.retargeted(line, old.name, dos)
+            if (next != null) found = true
+            (next ?: line) + "\n"
+        }
+        check(found) { "The game's shortcut could not be rewritten" }
+        val part = File(game.shortcut.path + ".part")
+        part.writeText(text)
+        check(part.renameTo(game.shortcut)) { "The game's shortcut could not be saved" }
+        val cameFrom = store.read(game.id).cameFrom
+        store.update(game.id) { it.copy(program = program.absolutePath, cameFrom = cameFrom) }
+    }
+
     /** Points a game at its program's new place. */
     internal fun retarget(game: Game, program: File, cameFrom: String?) {
         val container = checkNotNull(ContainerManager(app).getContainerById(game.containerId)) { "The game's container is not there" }

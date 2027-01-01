@@ -1598,6 +1598,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun putInCollection(id: String, game: Game, inside: Boolean) = collect { put(id, game.id, inside) }
     fun setCollectionGames(id: String, games: Set<String>) = collect { setGames(id, games) }
 
+    /** Whether this game's shortcut can be pointed at another program. */
+    fun canChangeExe(game: Game): Boolean = library.canRetarget(game)
+
+    fun changeExe(game: Game, program: File) = task("Changing the exe…") {
+        io { library.changeExe(game, program) }
+    }
+
     fun rename(game: Game, title: String) = task(null) {
         io {
             library.rename(game, title)
