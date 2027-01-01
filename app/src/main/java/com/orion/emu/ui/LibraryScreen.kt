@@ -26,8 +26,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -65,7 +63,6 @@ import androidx.compose.material3.MaterialTheme
 import com.orion.emu.i18n.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -172,18 +169,6 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
         if ((model.shelf == 0 || model.shelf == SHELF_MY_GAMES) && !searching && !smallest && model.show == LibraryShow.ALL && model.tag == null && model.collection == null) candidate.maxByOrNull { it.info.lastPlayed } else null
     }
     val grid = rememberLazyGridState()
-    // Crossing to or from My Games changes the grid itself (fixed wide cards), so its games cannot
-    // morph like they do between the other shelves: the new list fades in instead of popping.
-    val shelfFade = remember { Animatable(1f) }
-    var lastShelf by remember { mutableIntStateOf(model.shelf) }
-    LaunchedEffect(model.shelf) {
-        val crossing = (lastShelf == SHELF_MY_GAMES) != (model.shelf == SHELF_MY_GAMES)
-        lastShelf = model.shelf
-        if (crossing) {
-            shelfFade.snapTo(0f)
-            shelfFade.animateTo(1f, tween(260))
-        }
-    }
     // the grid holds on to the game it showed first, which would leave a new download just out of sight above it
     LaunchedEffect(downloading.keys) {
         if (downloading.isNotEmpty() && grid.firstVisibleItemIndex <= downloading.size) grid.scrollToItem(0)
@@ -376,7 +361,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
     ) { inner ->
     LazyVerticalGrid(
         if (myGames) GridCells.Fixed(2) else GridCells.Adaptive(if (model.wide) screen.banner else screen.poster),
-        Modifier.fillMaxSize().graphicsLayer { alpha = shelfFade.value }, state = grid, contentPadding = inner,
+        Modifier.fillMaxSize(), state = grid, contentPadding = inner,
         horizontalArrangement = Arrangement.spacedBy(if (screen.tiny) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(if (screen.tiny) 12.dp else 18.dp),
     ) {
         if (missing != null) item(key = "offline", span = { GridItemSpan(maxLineSpan) }) {
