@@ -78,6 +78,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     public Container getContainer() { return this.container; }
     public void setContainer(Container container) { this.container = container; }
 
+    private boolean debugCapture;
+    public void setDebugCapture(boolean debugCapture) { this.debugCapture = debugCapture; }
+
     private void extractBox64Files() {
         ImageFs imageFs = environment.getImageFs();
         Context context = environment.getContext();
@@ -516,8 +519,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         // what the game's programs log is settled last: the one switch for no logging beats presets and typed variables
         com.orion.emu.core.LogConfig logs = com.orion.emu.core.LogConfig.of(container, shortcut);
-        logs.apply(envVars, logs.files() ? com.orion.emu.ingame.GameLog.folder(context) : null,
-                android.text.format.DateFormat.format("yyyy-MM-dd_HH-mm-ss", new java.util.Date()).toString());
+        File logFolder = (logs.files() || debugCapture) ? com.orion.emu.ingame.GameLog.folder(context) : null;
+        logs.apply(envVars, logFolder,
+                android.text.format.DateFormat.format("yyyy-MM-dd_HH-mm-ss", new java.util.Date()).toString(),
+                debugCapture);
 
         String emulator = container.getEmulator();
         if (shortcut != null)

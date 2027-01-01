@@ -100,6 +100,8 @@ sealed interface Screen {
     data object Updates : Screen
     /** What holds for Orion as a whole. */
     data object Preferences : Screen
+    /** Local session diagnostics, crash/feature fault detection, and paste-ready log reports. */
+    data object LogManager : Screen
     /** Theme presets, custom colours, the floating bar, the background and motion blur. */
     data object ThemeSettings : Screen
     /** One touch layout. */
