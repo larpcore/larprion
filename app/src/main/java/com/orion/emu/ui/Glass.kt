@@ -147,13 +147,13 @@ var Ink by mutableStateOf(Color(0xFFF5F5F7))
 var SurfaceInk by mutableStateOf(Color(0xFFF5F5F7))
 var InkSoft by mutableStateOf(Color(0xADEBEBF0))
 var InkFaint by mutableStateOf(Color(0x75EBEBF0))
-val Danger = Color(0xFFFF7B72)
+var Danger by mutableStateOf(Color(0xFFFF7B72))
 
 val AccentBrush: Brush get() = Brush.verticalGradient(listOf(AmberLight, AmberDeep))
 /** Solid sheets: dialogs, the add panel, messages. */
 var SheetFill by mutableStateOf(Color(0xFF121214))
 /** The in-game menu's glass: 62 % of its dark backing. */
-private val ThinFill: Color get() = ThemeStore.config.cardColor.copy(alpha = 0.62f)
+private val ThinFill: Color get() = ThemeStore.active.cardColor.copy(alpha = 0.62f)
 private val GlassFill: Brush get() = Brush.verticalGradient(listOf(SurfaceInk.copy(alpha = 0.10f), SurfaceInk.copy(alpha = 0.047f)))
 private val GlassEdge: Brush get() = Brush.verticalGradient(listOf(SurfaceInk.copy(alpha = 0.22f), SurfaceInk.copy(alpha = 0.05f), SurfaceInk.copy(alpha = 0.09f)))
 
@@ -183,18 +183,23 @@ fun OrionTheme(content: @Composable () -> Unit) {
     // loaded in the first composition, not after it: the stock theme must never flash before the saved one
     remember(appContext) { ThemeStore.init(appContext) }
     val view = LocalView.current
+    val saved = ThemeStore.config
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    // Material 3 resolves its seed into the full role scheme for the current light/dark mode; every other
+    // theme uses its saved config as-is.
+    val resolved = remember(saved, systemDark) { resolveTheme(saved, systemDark) }
+    val theme = resolved.config
     androidx.compose.runtime.SideEffect {
-        val cfg = ThemeStore.config
-        applyThemeColors(cfg)
+        ThemeStore.setActive(theme)
+        applyThemeColors(theme, resolved.material3)
         val activity = view.context as? android.app.Activity
         if (activity != null) {
             val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-            val lightBg = 0.299f * cfg.backgroundColor.red + 0.587f * cfg.backgroundColor.green + 0.114f * cfg.backgroundColor.blue > 0.6f
+            val lightBg = 0.299f * theme.backgroundColor.red + 0.587f * theme.backgroundColor.green + 0.114f * theme.backgroundColor.blue > 0.6f
             bars.isAppearanceLightStatusBars = lightBg
             bars.isAppearanceLightNavigationBars = lightBg
         }
     }
-    val theme = ThemeStore.config
     // the language decides which way the screen reads, so Arabic and Persian mirror
     CompositionLocalProvider(
         LocalLayoutDirection provides Tr.direction,
@@ -202,7 +207,7 @@ fun OrionTheme(content: @Composable () -> Unit) {
         LocalCard provides theme.cardColor,
     ) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = resolved.material3 ?: darkColorScheme(
             primary = theme.accentColor, onPrimary = onColor(theme.accentColor),
             background = theme.backgroundColor, onBackground = smoothInkOn(theme.backgroundColor), surface = theme.backgroundColor, onSurface = smoothInkOn(theme.backgroundColor),
             secondary = theme.accentColor.darkened(0.08f),
@@ -227,7 +232,7 @@ fun OrionTheme(content: @Composable () -> Unit) {
 /** What a pane is made of: solid enough that no star of the sky shows through behind its words. */
 // Read live from the theme, like the rest of the palette: glass() and the buttons built on it are everywhere,
 // and a frozen near-black here kept every option surface dark whatever theme was picked.
-private val CardBase: Color get() = ThemeStore.config.cardColor
+private val CardBase: Color get() = ThemeStore.active.cardColor
 
 /** The cards' own backing; a page that lays them over a picture asks for a thinner one. */
 val LocalCard = compositionLocalOf { CardBase }

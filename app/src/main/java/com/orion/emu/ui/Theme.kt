@@ -110,6 +110,11 @@ data class ThemeConfig(
     val headingColor: Long = 0xFFF5F5F7,
     val motionBlur: Boolean = false,
     val motionBlurAmount: Float = 12f,
+    // Material 3: a seed colour becomes the complete tonal role scheme (light, dark, or following the phone)
+    val material3: Boolean = false,
+    val material3Seed: Long = 0xFF2DD4BF,
+    /** System / Light / Dark. */
+    val material3Mode: String = "System",
 ) {
     val accentColor: Color get() = Color(accent)
     val backgroundColor: Color get() = Color(background)
@@ -123,6 +128,16 @@ data class ThemePreset(val name: String, val config: ThemeConfig)
 val ThemePresets: List<ThemePreset> = listOf(
     // the default look, first so "reset to default" (ThemePresets.first()) lands here
     ThemePreset("Midnight Ocean", ThemeConfig()),
+    ThemePreset(
+        "Material 3",
+        ThemeConfig(
+            preset = "Material 3", accent = 0xFF2DD4BF, background = 0xFF101418, card = 0xFF1C2024,
+            material3 = true, material3Seed = 0xFF2DD4BF, material3Mode = "System",
+            liquidGlass = false, glassBlurDp = 0f, glassTintAlpha = 0.90f, tabCornerDp = 28f,
+            tabIndicatorAlpha = 0.24f, tabBarGlow = false, gradientBackground = false,
+            themedCards = true, cardOpacity = 1f, cardBlur = false, motionBlur = false,
+        ),
+    ),
     ThemePreset(
         "Orion",
         ThemeConfig(
@@ -254,13 +269,30 @@ fun onColor(bg: Color): Color =
 
 /** Rewrites the shared palette (Amber/Ink/Night in Glass.kt) from the theme, so every screen that reads
  * those colours - the library, settings, dialogs and the in-game menu alike - follows the theme at once. */
-fun applyThemeColors(config: ThemeConfig) {
+fun applyThemeColors(config: ThemeConfig, scheme: androidx.compose.material3.ColorScheme? = null) {
+    if (scheme != null) {
+        // Material 3 roles used by the app's own surfaces and controls.
+        Amber = scheme.primary
+        // The app's buttons take a gradient normally; Material 3 buttons are one tonal primary colour.
+        AmberLight = scheme.primary
+        AmberDeep = scheme.primary
+        OnAmber = scheme.onPrimary
+        Night = scheme.surface
+        SheetFill = scheme.surfaceContainerHigh
+        Ink = scheme.onSurface
+        SurfaceInk = scheme.onSurface
+        InkSoft = scheme.onSurfaceVariant
+        InkFaint = scheme.onSurfaceVariant.copy(alpha = 0.62f)
+        Danger = scheme.error
+        return
+    }
     Amber = config.accentColor
     AmberLight = config.accentColor.lightened(0.16f)
     AmberDeep = config.accentColor.darkened(0.08f)
     OnAmber = onColor(config.accentColor)
     Night = config.backgroundColor
     SheetFill = config.cardColor
+    Danger = Color(0xFFFF7B72)
     // text mostly sits on cards and sheets, so ink follows the card colour - deriving it from the
     // background left dark text on dark cards whenever a light background was paired with a dark card
     val ink = if (config.customTextColor) Color(config.textColor) else smoothInkOn(config.cardColor)
@@ -274,10 +306,15 @@ fun applyThemeColors(config: ThemeConfig) {
 object ThemeStore {
     var config by mutableStateOf(ThemeConfig())
         private set
+    /** What is actually drawn now: the saved config, with Material 3's roles resolved for the current light/dark mode. */
+    var active by mutableStateOf(ThemeConfig())
+        private set
     /** The last preset applied or saved by name, so exports keep a meaningful name after tweaks flip the live config to Custom. */
     var lastPresetName by mutableStateOf("")
         private set
     private var loaded = false
+
+    fun setActive(resolved: ThemeConfig) { if (active != resolved) active = resolved }
 
     /** Reads the saved theme again, after a restore has replaced the preferences under it. */
     fun reload(context: Context) {
@@ -286,7 +323,8 @@ object ThemeStore {
         loaded = false
         config = ThemeConfig()
         init(context)
-        applyThemeColors(config)
+        active = resolveTheme(config, systemDarkOf(context)).config
+        applyThemeColors(active)
     }
 
     fun init(context: Context) {
@@ -294,8 +332,13 @@ object ThemeStore {
         loaded = true
         val raw = runCatching { PreferenceManager.getDefaultSharedPreferences(context).getString("theme_config", null) }.getOrNull()
         if (raw != null) config = runCatching { decode(JSONObject(raw)) }.getOrDefault(config)
+        active = resolveTheme(config, systemDarkOf(context)).config
         lastPresetName = runCatching { PreferenceManager.getDefaultSharedPreferences(context).getString("theme_last_preset", "").orEmpty() }.getOrDefault("")
     }
+
+    private fun systemDarkOf(context: Context): Boolean =
+        (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     private var appContext: Context? = null
     private val saver = android.os.Handler(android.os.Looper.getMainLooper())
@@ -309,6 +352,7 @@ object ThemeStore {
     fun update(context: Context, next: ThemeConfig) {
         config = next
         appContext = context.applicationContext
+        active = resolveTheme(next, systemDarkOf(context)).config
         // memory updates now; the disk write is coalesced so a slider drag does not queue a prefs
         // flush per move (the Java controls read the same preference for their accent/card colours)
         saver.removeCallbacks(pendingSave)
@@ -424,6 +468,7 @@ object ThemeStore {
         put("customTextColor", c.customTextColor); put("textColor", c.textColor)
         put("customHeadingColor", c.customHeadingColor); put("headingColor", c.headingColor)
         put("motionBlur", c.motionBlur); put("motionBlurAmount", c.motionBlurAmount.toDouble())
+        put("material3", c.material3); put("material3Seed", c.material3Seed); put("material3Mode", c.material3Mode)
     }
 
     private fun decode(o: JSONObject): ThemeConfig {
@@ -455,6 +500,8 @@ object ThemeStore {
             customTextColor = bool("customTextColor", d.customTextColor), textColor = long("textColor", d.textColor),
             customHeadingColor = bool("customHeadingColor", d.customHeadingColor), headingColor = long("headingColor", d.headingColor),
             motionBlur = bool("motionBlur", d.motionBlur), motionBlurAmount = float("motionBlurAmount", d.motionBlurAmount),
+            material3 = bool("material3", d.material3), material3Seed = long("material3Seed", d.material3Seed),
+            material3Mode = o.optString("material3Mode", d.material3Mode).takeIf { it == "System" || it == "Light" || it == "Dark" } ?: d.material3Mode,
         )
     }
 }
@@ -548,6 +595,8 @@ fun ThemeBackground(config: ThemeConfig) {
         }
     }
     when {
+        config.material3 && !(config.customBackground && file != null && request != null) ->
+            Box(Modifier.fillMaxSize().background(config.backgroundColor))
         config.customBackground && file != null && request != null -> {
             AsyncImage(
                 model = request, contentDescription = null, contentScale = ContentScale.Crop,
@@ -677,7 +726,8 @@ private fun ColorPicker(title: String, icon: androidx.compose.ui.graphics.vector
 /** A preset as a little preview: its background, its accent and the floating bar it would give. */
 @Composable
 private fun PresetCard(preset: ThemePreset, selected: Boolean, onDelete: (() -> Unit)? = null, onPick: () -> Unit) {
-    val c = preset.config
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val c = remember(preset.config, systemDark) { resolveTheme(preset.config, systemDark).config }
     Box {
     Column(
         Modifier.width(132.dp).clip(RoundedCornerShape(20.dp))
@@ -703,6 +753,37 @@ private fun PresetCard(preset: ThemePreset, selected: Boolean, onDelete: (() -> 
         Modifier.align(Alignment.TopEnd).padding(4.dp).size(30.dp).clip(CircleShape).background(Ink.copy(alpha = 0.12f)).clickable { onDelete() }.padding(7.dp),
         tint = Danger,
     )
+    }
+}
+
+@Composable
+private fun RoleSwatch(label: String, background: Color, foreground: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier.height(42.dp).clip(RoundedCornerShape(12.dp)).background(background)
+            .border(1.dp, foreground.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = foreground, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+/** The Material 3 roles as they are currently drawn, so a seed change is visible at a glance. */
+@Composable
+private fun Material3RolePreview(modifier: Modifier = Modifier) {
+    val s = MaterialTheme.colorScheme
+    Column(modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RoleSwatch("Primary", s.primary, s.onPrimary, Modifier.weight(1f))
+            RoleSwatch("Secondary", s.secondary, s.onSecondary, Modifier.weight(1f))
+            RoleSwatch("Tertiary", s.tertiary, s.onTertiary, Modifier.weight(1f))
+            RoleSwatch("Error", s.error, s.onError, Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RoleSwatch("Surface", s.surface, s.onSurface, Modifier.weight(1f))
+            RoleSwatch("Container", s.primaryContainer, s.onPrimaryContainer, Modifier.weight(1f))
+            RoleSwatch("Outline", s.outlineVariant, s.onSurfaceVariant, Modifier.weight(1f))
+            RoleSwatch("Inverse", s.inverseSurface, s.inverseOnSurface, Modifier.weight(1f))
+        }
     }
 }
 
@@ -920,7 +1001,26 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                     })
                 }
             }
-            item {
+            if (config.material3) {
+                item {
+                    SettingsGroup("Material 3 color roles", wide) {
+                        Text(
+                            "One seed colour generates the complete Material 3 scheme: primary, secondary, tertiary, surfaces, containers, outlines and error colours, with matching on-colours. Light and dark each get their own tonal roles.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                        )
+                        ColorPicker("Seed color", Icons.Palette, Color(config.material3Seed)) { patch { cfg -> cfg.copy(material3Seed = argbOf(it.copy(alpha = 1f))) } }
+                        Material3RolePreview(Modifier.fillMaxWidth())
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Appearance", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(8.dp))
+                            val modes = listOf("System", "Light", "Dark")
+                            Segmented(modes, modes.indexOf(config.material3Mode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                patch { cfg -> cfg.copy(material3Mode = modes[index]) }
+                            }
+                        }
+                    }
+                }
+            } else item {
                 SettingsGroup("Colors", wide) {
                     Text(
                         "Accent drives buttons, sliders and the tab-bar pill. Background and card colors tint every surface.",
@@ -1044,6 +1144,6 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
     }
 }
 
-private fun argbOf(color: Color): Long =
+internal fun argbOf(color: Color): Long =
     ((color.alpha * 255).toLong() shl 24) or ((color.red * 255).toLong() shl 16) or
         ((color.green * 255).toLong() shl 8) or (color.blue * 255).toLong()

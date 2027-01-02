@@ -120,7 +120,7 @@ class LibraryActivity : ComponentActivity(), Host {
         if (BuildConfig.BUILD_TYPE != "release") model.padTo = intent.getIntExtra("orionManyGames", 0)
 
         ThemeStore.init(this)
-        this.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ThemeStore.config.backgroundColor.toArgb()))
+        this.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ThemeStore.active.backgroundColor.toArgb()))
         setContent {
             OrionTheme {
                 if (window == null) OrionApp(model, this) else WindowOfSize(window[0], window[1]) { OrionApp(model, this) }
