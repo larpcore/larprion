@@ -83,6 +83,8 @@ data class ThemeConfig(
     val tabSizeScale: Float = 1f,
     val tabMarginDp: Float = 14f,
     val tabIndicatorAlpha: Float = 0.28f,
+    /** Whether the custom moving selection pill is drawn; off uses the standard Material 3 tab bar. */
+    val pillEnabled: Boolean = false,
     val customPillColor: Boolean = false,
     val pillColor: Long = 0xFFFFAD66,
     /** The pill's own look, independent of the theme and of the tab bar's liquid glass: Solid / Glass / Gradient / Outline. */
@@ -145,7 +147,7 @@ val ThemePresets: List<ThemePreset> = listOf(
         ThemeConfig(
             preset = "Liquid Glass", material3Seed = 0xFF7DD3FC, material3Style = "Vibrant",
             liquidGlass = true, glassBlurDp = 42f, glassTintAlpha = 0.30f, glassHighlight = 0.85f,
-            tabCornerDp = 34f, tabSizeScale = 1.08f, tabIndicatorAlpha = 0.35f,
+            tabCornerDp = 34f, tabSizeScale = 1.08f, tabIndicatorAlpha = 0.35f, pillEnabled = true,
             pillStyle = "Glass", motionBlur = true, motionBlurAmount = 10f,
         ),
     ),
@@ -450,6 +452,7 @@ object ThemeStore {
         put("glassHighlight", c.glassHighlight.toDouble()); put("tabCornerDp", c.tabCornerDp.toDouble())
         put("tabSizeScale", c.tabSizeScale.toDouble()); put("tabMarginDp", c.tabMarginDp.toDouble())
         put("tabIndicatorAlpha", c.tabIndicatorAlpha.toDouble())
+        put("pillEnabled", c.pillEnabled)
         put("customPillColor", c.customPillColor); put("pillColor", c.pillColor)
         put("pillStyle", c.pillStyle); put("pillColorMode", c.pillColorMode)
         put("pillGlow", c.pillGlow); put("pillStretch", c.pillStretch.toDouble())
@@ -513,6 +516,7 @@ object ThemeStore {
             glassHighlight = float("glassHighlight", d.glassHighlight), tabCornerDp = float("tabCornerDp", d.tabCornerDp),
             tabSizeScale = float("tabSizeScale", d.tabSizeScale), tabMarginDp = float("tabMarginDp", d.tabMarginDp),
             tabIndicatorAlpha = float("tabIndicatorAlpha", d.tabIndicatorAlpha),
+            pillEnabled = bool("pillEnabled", d.pillEnabled),
             customPillColor = bool("customPillColor", d.customPillColor), pillColor = long("pillColor", d.pillColor),
             pillStyle = o.optString("pillStyle", d.pillStyle),
             pillColorMode = if (o.has("pillColorMode")) o.optString("pillColorMode", d.pillColorMode) else if (bool("customPillColor", d.customPillColor)) "Custom" else d.pillColorMode,
@@ -997,28 +1001,31 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                         "The Material 3 tab bar can float, blur what passes behind it, and take your own pill colour and style.",
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                     )
-                    ToggleRow("Swipeable tab bar", "Swipe the bar sideways to change tabs", Icons.Stretch, config.swipeableTabBar) { patch { cfg -> cfg.copy(swipeableTabBar = it) } }
-                    ToggleRow("Liquid glass", "Blurs what passes behind the bar, like frosted glass", Icons.Drop, config.liquidGlass) { patch { cfg -> cfg.copy(liquidGlass = it) } }
-                    ToggleRow("Glow", "A soft accent shadow under the bar and the add button", Icons.Sun, config.tabBarGlow) { patch { cfg -> cfg.copy(tabBarGlow = it) } }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text("Pill style", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.height(8.dp))
-                        val styles = listOf("Solid", "Glass", "Gradient", "Outline")
-                        Segmented(styles, styles.indexOf(config.pillStyle).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                            patch { cfg -> cfg.copy(pillStyle = styles[index]) }
+                    ToggleRow("Selection pill", "The moving highlight behind the active tab; off uses the standard Material 3 bar", Icons.Drop, config.pillEnabled) { patch { cfg -> cfg.copy(pillEnabled = it) } }
+                    if (config.pillEnabled) {
+                        ToggleRow("Swipeable tab bar", "Swipe the bar sideways to change tabs", Icons.Stretch, config.swipeableTabBar) { patch { cfg -> cfg.copy(swipeableTabBar = it) } }
+                        ToggleRow("Liquid glass", "Blurs what passes behind the bar, like frosted glass", Icons.Drop, config.liquidGlass) { patch { cfg -> cfg.copy(liquidGlass = it) } }
+                        ToggleRow("Glow", "A soft accent shadow under the bar and the add button", Icons.Sun, config.tabBarGlow) { patch { cfg -> cfg.copy(tabBarGlow = it) } }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Pill style", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(8.dp))
+                            val styles = listOf("Solid", "Glass", "Gradient", "Outline")
+                            Segmented(styles, styles.indexOf(config.pillStyle).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                patch { cfg -> cfg.copy(pillStyle = styles[index]) }
+                            }
                         }
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text("Pill color source", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.height(8.dp))
-                        val sources = listOf("Accent", "Custom", "White", "Black")
-                        Segmented(sources, sources.indexOf(config.pillColorMode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                            val mode = sources[index]
-                            patch { cfg -> cfg.copy(pillColorMode = mode, customPillColor = mode == "Custom", pillColor = if (mode == "Custom" && cfg.pillColorMode != "Custom") cfg.accent else cfg.pillColor) }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Pill color source", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(8.dp))
+                            val sources = listOf("Accent", "Custom", "White", "Black")
+                            Segmented(sources, sources.indexOf(config.pillColorMode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                val mode = sources[index]
+                                patch { cfg -> cfg.copy(pillColorMode = mode, customPillColor = mode == "Custom", pillColor = if (mode == "Custom" && cfg.pillColorMode != "Custom") cfg.accent else cfg.pillColor) }
+                            }
                         }
+                        if (config.pillColorMode == "Custom") ColorPicker("Selection pill", Icons.Drop, Color(config.pillColor)) { patch { cfg -> cfg.copy(pillColor = argbOf(it.copy(alpha = 1f))) } }
+                        ToggleRow("Pill glow", "A soft shadow of the pill's own colour under it", Icons.Sun, config.pillGlow) { patch { cfg -> cfg.copy(pillGlow = it) } }
                     }
-                    if (config.pillColorMode == "Custom") ColorPicker("Selection pill", Icons.Drop, Color(config.pillColor)) { patch { cfg -> cfg.copy(pillColor = argbOf(it.copy(alpha = 1f))) } }
-                    ToggleRow("Pill glow", "A soft shadow of the pill's own colour under it", Icons.Sun, config.pillGlow) { patch { cfg -> cfg.copy(pillGlow = it) } }
                 }
             }
             item {

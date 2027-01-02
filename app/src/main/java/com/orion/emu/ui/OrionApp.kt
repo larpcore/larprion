@@ -296,6 +296,42 @@ private fun Home(model: LibraryViewModel, host: Host, landscape: Boolean, paddin
 private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int) -> Unit, onAdd: () -> Unit) {
     val theme = LocalTheme.current
     val items = listOf(Icons.Home to "Library", Icons.Gamepad to "Controls", Icons.Gear to "Settings")
+    if (!theme.pillEnabled) {
+        val view = LocalView.current
+        val choose = { i: Int -> if (i != selected) Feel.play(view, Feel.Cue.SELECT); onTab(i) }
+        if (landscape) {
+            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxHeight()) {
+                NavigationRailItem(
+                    selected = false, onClick = onAdd,
+                    icon = { Icon(Icons.Plus, "Add a game", Modifier.size(24.dp)) },
+                    label = { Text("Add") },
+                )
+                items.forEachIndexed { i, (icon, label) ->
+                    NavigationRailItem(
+                        selected = i == selected, onClick = { choose(i) },
+                        icon = { Icon(icon, label, Modifier.size(24.dp)) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        } else {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+                items.forEachIndexed { i, (icon, label) ->
+                    NavigationBarItem(
+                        selected = i == selected, onClick = { choose(i) },
+                        icon = { Icon(icon, label, Modifier.size(24.dp)) },
+                        label = { Text(label) },
+                    )
+                }
+                NavigationBarItem(
+                    selected = false, onClick = onAdd,
+                    icon = { Icon(Icons.Plus, "Add a game", Modifier.size(24.dp)) },
+                    label = { Text("Add") },
+                )
+            }
+        }
+        return
+    }
     val small = LocalScreenful.current.tiny
     // a sideways phone has little height: the vertical bar gets a smaller step so it doesn't eat two-thirds of the screen
     val step = (if (landscape) (if (small) 36.dp else 44.dp) else (if (small) 40.dp else 50.dp)) * theme.tabSizeScale
@@ -320,12 +356,21 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
     val offNearest = if (step.value > 0f) kotlin.math.abs(pillCenter.value - (nearestByCenter * step.value + step.value / 2)) / step.value else 0f
     // the pill stretches with its own setting, whatever the bar's liquid glass is doing
     val stretch = (1f + offNearest * theme.pillStretch * 0.9f).coerceAtMost(1.45f)
+    val scheme = MaterialTheme.colorScheme
     val pillPaint = when (theme.pillColorMode) {
         "White" -> Color.White
         "Black" -> Color.Black
         "Custom" -> Color(theme.pillColor)
-        else -> theme.accentColor
+        // the default uses Material 3's active indicator role, not a translucent accent
+        else -> scheme.secondaryContainer
     }
+    val pillInk = when (theme.pillColorMode) {
+        "White" -> Color.Black
+        "Black" -> Color.White
+        "Custom" -> onColor(Color(theme.pillColor))
+        else -> scheme.onSecondaryContainer
+    }
+    val pillStrong = if (theme.pillColorMode == "Accent") scheme.primary else pillPaint
     val pill = step * stretch
     val pillPos = (pillCenter - pill / 2).coerceIn(0.dp, (step * 3 - pill).coerceAtLeast(0.dp))
 
@@ -398,38 +443,40 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
 
     @Composable
     fun bar() {
-        val barColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        val glow = if (theme.tabBarGlow) Modifier.shadow(22.dp, shape, spotColor = theme.accentColor.copy(alpha = 0.55f), ambientColor = theme.accentColor.copy(alpha = 0.35f)) else Modifier
+        val barColor = scheme.surfaceContainerHigh
+        val glow = if (theme.tabBarGlow) Modifier.shadow(22.dp, shape, spotColor = scheme.primary.copy(alpha = 0.40f), ambientColor = scheme.primary.copy(alpha = 0.25f)) else Modifier
         val body = glow.focusRequester(barFocus).focusGroup()
         val glassy = if (theme.liquidGlass) body.frosted(
             haze, shape, blurDp = theme.glassBlurDp, tintAlpha = theme.glassTintAlpha,
-            tintColor = barColor, backgroundColor = theme.backgroundColor, highlight = theme.glassHighlight,
+            tintColor = barColor, backgroundColor = scheme.surface, highlight = theme.glassHighlight,
         ) else body.shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
             .clip(shape).background(barColor)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .border(1.dp, scheme.outlineVariant, shape)
         Box(glassy.then(swipe).padding(if (small) 4.dp else 5.dp)) {
-            // the pill's own look: style, border and glow come from its settings, not the bar's
+            // the pill's own look: Material 3 tonal roles by default; styles only change its fill and edge
             val pillBorder = when (theme.pillStyle) {
-                "Outline" -> Modifier.border(1.5.dp, pillPaint.copy(alpha = theme.tabIndicatorAlpha), CircleShape)
-                "Glass" -> Modifier.border(1.dp, Color.White.copy(alpha = 0.25f + theme.glassHighlight * 0.5f), CircleShape)
-                else -> Modifier.border(1.dp, Color.White.copy(alpha = if (theme.liquidGlass) 0.15f + theme.glassHighlight * 0.5f else 0f), CircleShape)
+                "Outline" -> Modifier.border(1.5.dp, pillStrong, CircleShape)
+                "Glass" -> Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.6f), CircleShape)
+                else -> Modifier
             }
             val pillFill: Modifier = when (theme.pillStyle) {
                 "Outline" -> Modifier
-                "Glass" -> Modifier.hazeChild(haze, CircleShape, dev.chrisbanes.haze.HazeStyle(backgroundColor = theme.backgroundColor, tints = listOf(dev.chrisbanes.haze.HazeTint(pillPaint.copy(alpha = theme.tabIndicatorAlpha))), blurRadius = theme.glassBlurDp.dp, noiseFactor = 0.03f))
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f + theme.tabIndicatorAlpha * 0.3f), Color.White.copy(alpha = 0.14f))))
-                "Gradient" -> Modifier.background(Brush.linearGradient(listOf(pillPaint.lightened(0.15f).copy(alpha = theme.tabIndicatorAlpha), pillPaint.darkened(0.10f).copy(alpha = theme.tabIndicatorAlpha))))
-                else -> Modifier.background(pillPaint.copy(alpha = theme.tabIndicatorAlpha))
+                "Glass" -> Modifier.hazeChild(haze, CircleShape, dev.chrisbanes.haze.HazeStyle(backgroundColor = barColor, tints = listOf(dev.chrisbanes.haze.HazeTint(pillPaint.copy(alpha = 0.55f))), blurRadius = theme.glassBlurDp.dp, noiseFactor = 0.03f))
+                    .background(Brush.verticalGradient(listOf(scheme.surfaceBright.copy(alpha = 0.22f), scheme.surfaceBright.copy(alpha = 0.06f))))
+                "Gradient" -> if (theme.pillColorMode == "Accent") Modifier.background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.secondaryContainer)))
+                    else Modifier.background(Brush.linearGradient(listOf(pillPaint.lightened(0.15f), pillPaint.darkened(0.10f))))
+                else -> Modifier.background(pillPaint)
             }
             Box(
                 Modifier.offset(x = if (landscape) 0.dp else pillPos, y = if (landscape) pillPos else 0.dp)
                     .size(if (landscape) step else pill, if (landscape) pill else step)
-                    .then(if (theme.pillGlow) Modifier.shadow(20.dp, CircleShape, spotColor = pillPaint.copy(alpha = 0.7f), ambientColor = pillPaint.copy(alpha = 0.5f)) else Modifier)
+                    .then(if (theme.pillGlow) Modifier.shadow(20.dp, CircleShape, spotColor = pillStrong.copy(alpha = 0.55f), ambientColor = pillStrong.copy(alpha = 0.35f)) else Modifier)
                     .clip(CircleShape).then(pillFill).then(pillBorder),
             )
+            val selectedTint = if (theme.pillStyle == "Outline") pillStrong else pillInk
             val choose = { i: Int -> dragging = false; if (i != selected) Feel.play(view, Feel.Cue.SELECT); onTab(i) }
-            if (landscape) Column { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step, theme.accentColor) { choose(i) } } }
-            else Row { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step, theme.accentColor) { choose(i) } } }
+            if (landscape) Column { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step, selectedTint) { choose(i) } } }
+            else Row { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step, selectedTint) { choose(i) } } }
         }
     }
 
