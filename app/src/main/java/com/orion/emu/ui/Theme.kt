@@ -564,17 +564,27 @@ private fun extractAdaptedColors(path: String): AdaptedColors? {
     val file = File(path)
     if (!file.isFile) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
+    runCatching { BitmapFactory.decodeFile(path, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2
-    val decoded = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    val decoded = runCatching { BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull() ?: return null
     val side = 96
-    val scaled = Bitmap.createScaledBitmap(decoded, side, side, true)
-    if (scaled !== decoded) decoded.recycle()
     val pixels = IntArray(side * side)
-    scaled.getPixels(pixels, 0, side, 0, 0, side, side)
-    scaled.recycle()
+    val scaled = runCatching {
+        val small = Bitmap.createScaledBitmap(decoded, side, side, true)
+        try {
+            small.getPixels(pixels, 0, side, 0, 0, side, side)
+        } finally {
+            small.recycle()
+        }
+        true
+    }.getOrDefault(false)
+    if (!scaled) {
+        if (!decoded.isRecycled) decoded.recycle()
+        return null
+    }
+    if (!decoded.isRecycled) decoded.recycle()
     val buckets = HashMap<Int, IntArray>()
     var sumR = 0L; var sumG = 0L; var sumB = 0L; var count = 0L
     for (px in pixels) {
@@ -621,19 +631,45 @@ private fun extractAdaptedColors(path: String): AdaptedColors? {
 
 /** The picture's real format, read from its header so saved wallpapers carry an extension image loaders recognise. */
 private fun imageFormatOf(file: File): String {
-    val head = ByteArray(12)
-    val read = runCatching { file.inputStream().use { it.read(head) } }.getOrDefault(-1)
+    val head = ByteArray(16)
+    val read = runCatching {
+        file.inputStream().use { input ->
+            var total = 0
+            while (total < head.size) {
+                val n = input.read(head, total, head.size - total)
+                if (n < 0) break
+                total += n
+            }
+            total
+        }
+    }.getOrDefault(0)
     if (read < 2) return "img"
-    fun at(i: Int) = head[i].toInt() and 0xFF
+    fun at(i: Int) = if (i < read) head[i].toInt() and 0xFF else 0
+    fun text(from: Int, count: Int) = buildString { repeat(count) { append(at(from + it).toChar()) } }
     return when {
         read >= 3 && at(0) == 0xFF && at(1) == 0xD8 && at(2) == 0xFF -> "jpg"
         read >= 8 && at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4E && at(3) == 0x47 && at(4) == 0x0D && at(5) == 0x0A && at(6) == 0x1A && at(7) == 0x0A -> "png"
         read >= 6 && at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x38 -> "gif"
         read >= 12 && at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46 && at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50 -> "webp"
         read >= 2 && at(0) == 0x42 && at(1) == 0x4D -> "bmp"
-        read >= 12 && at(4) == 0x66 && at(5) == 0x74 && at(6) == 0x79 && at(7) == 0x70 -> "heic"
+        read >= 12 && text(4, 4) == "ftyp" -> when (text(8, 4)) {
+            "avif", "avis", "mif1", "msf1" -> if (text(8, 4) == "avif" || text(8, 4) == "avis") "avif" else "heic"
+            "heic", "heix", "hevc", "hevx" -> "heic"
+            else -> "img"
+        }
         else -> "img"
     }
+}
+
+private fun imageExtensionFor(mime: String?): String = when (mime?.substringBefore(';')?.trim()?.lowercase()) {
+    "image/jpeg", "image/jpg", "image/pjpeg" -> "jpg"
+    "image/png" -> "png"
+    "image/webp" -> "webp"
+    "image/gif" -> "gif"
+    "image/bmp", "image/x-ms-bmp" -> "bmp"
+    "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence" -> "heic"
+    "image/avif", "image/avif-sequence" -> "avif"
+    else -> ""
 }
 
 /** A fresh, app-private destination for a picked or imported background picture. */
@@ -643,21 +679,32 @@ private fun newBackgroundFile(context: Context): File {
     return File(context.filesDir, "theme_background_$unique.tmp")
 }
 
-/** Verifies a saved picture decodes and renames it to its real extension; null means it is not a usable image. */
-private fun prepareBackgroundImage(file: File): File? {
+/**
+ * Renames a saved picture to an extension image loaders recognise. A picture whose header is known (or whose
+ * picker MIME type says image/*) is kept even if BitmapFactory cannot probe it here: some formats decode fine
+ * through Coil/ImageDecoder but return empty bounds, and rejecting those showed a false read error.
+ */
+private fun prepareBackgroundImage(file: File, mime: String? = null): File? {
     if (!file.isFile || file.length() <= 0L) return null
+    val sniffed = imageFormatOf(file)
+    val fromMime = imageExtensionFor(mime)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    val ext = imageFormatOf(file)
-    if (ext == "img" || file.extension.equals(ext, ignoreCase = true)) return file
+    val decodable = bounds.outWidth > 0 && bounds.outHeight > 0
+    if (!decodable && sniffed == "img" && fromMime.isEmpty()) return null
+    val ext = when {
+        sniffed != "img" -> sniffed
+        fromMime.isNotEmpty() -> fromMime
+        else -> "img"
+    }
+    if (file.extension.equals(ext, ignoreCase = true)) return file
     val renamed = File(file.parentFile, file.nameWithoutExtension + "." + ext)
     runCatching { if (renamed.exists()) renamed.delete() }
     return if (runCatching { file.renameTo(renamed) }.getOrDefault(false)) renamed else file
 }
 
 /** Copies a picked image into app storage, validating it and keeping the old picture untouched if it fails. */
-private fun saveBackgroundImage(context: Context, input: java.io.InputStream): File? {
+private fun saveBackgroundImage(context: Context, input: java.io.InputStream, mime: String? = null): File? {
     val temp = newBackgroundFile(context)
     val copied = runCatching {
         input.use { src -> temp.outputStream().use { src.copyTo(it) } }
@@ -667,10 +714,19 @@ private fun saveBackgroundImage(context: Context, input: java.io.InputStream): F
         temp.delete()
         return null
     }
-    return prepareBackgroundImage(temp) ?: run {
+    return prepareBackgroundImage(temp, mime) ?: run {
         temp.delete()
         null
     }
+}
+
+/** Reads the picked picture from its provider URI; returns null only when the stream itself cannot be read. */
+private fun savePickedBackgroundImage(context: Context, uri: android.net.Uri): File? {
+    val resolver = context.contentResolver
+    val mime = runCatching { resolver.getType(uri) }.getOrNull()
+    return runCatching {
+        resolver.openInputStream(uri)?.use { input -> saveBackgroundImage(context, input, mime) }
+    }.getOrNull()
 }
 
 /** Shows the chosen background picture or the Material 3 surface behind everything. */
@@ -949,9 +1005,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
         // the Activity owns the picker callback, so leaving this screen mid-pick does not drop the result
         host.pickPicture { uri ->
             scope.launch(Dispatchers.IO) {
-                val dest = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input -> saveBackgroundImage(context, input) }
-                }.getOrNull()
+                val dest = runCatching { savePickedBackgroundImage(context, uri) }.getOrNull()
                 withContext(Dispatchers.Main) {
                     if (dest != null) {
                         val old = ThemeStore.config.backgroundImagePath
