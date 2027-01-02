@@ -219,7 +219,7 @@ private fun TopButtons(model: LibraryViewModel, game: Game, name: () -> Float, o
         RoundButton(Icons.Back, "Back", onArt = true) { model.back() }
         Text(
             game.name, Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = name() },
-            color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else Ink, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = OnArt, style = MaterialTheme.typography.titleMedium.copy(shadow = OnArtHalo), maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         RoundButton(if (game.info.favourite) Icons.Star else Icons.StarOutline, "Favourite", Modifier.padDown(), tint = if (game.info.favourite) Amber else Ink, onArt = true) { model.favourite(game) }
         Spacer(Modifier.width(10.dp))
@@ -273,9 +273,9 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
             val buttons = 1f - HeaderFade.toPx() / size.height
             drawRect(
                 Brush.verticalGradient(
-                    0f to Night.copy(alpha = 0.72f),
-                    buttons * 0.55f to Night.copy(alpha = 0.40f),
-                    buttons to Night.copy(alpha = 0.18f),
+                    0f to Color.Black.copy(alpha = 0.72f),
+                    buttons * 0.55f to Color.Black.copy(alpha = 0.40f),
+                    buttons to Color.Black.copy(alpha = 0.18f),
                     1f to Color.Transparent,
                 ),
                 alpha = covered(),
@@ -303,7 +303,7 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                     TitleArt(game, Modifier.height(if (screen.shallow) 68.dp else if (screen.roomy) 112.dp else 80.dp).fillMaxWidth(0.62f))
                     Spacer(Modifier.height(8.dp))
                 }
-                Identity(game, model.fetching[game.id] == true, cover = false)
+                Identity(game, model.fetching[game.id] == true, cover = false, onArt = true)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     PlayButton(model, host, game, Modifier.weight(1f, fill = false).widthIn(max = 208.dp))
@@ -332,7 +332,9 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Identity(game: Game, fetching: Boolean, cover: Boolean = true) {
+private fun Identity(game: Game, fetching: Boolean, cover: Boolean = true, onArt: Boolean = false) {
+    val titleInk = if (onArt) OnArt else Ink
+    val playedInk = if (onArt) OnArtSoft else InkFaint
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (cover) {
             val shape = RoundedCornerShape(14.dp)
@@ -343,7 +345,10 @@ private fun Identity(game: Game, fetching: Boolean, cover: Boolean = true) {
             Spacer(Modifier.width(14.dp))
         }
         Column {
-            Text(game.name, color = Ink, style = MaterialTheme.typography.titleLarge)
+            Text(
+                game.name, color = titleInk,
+                style = if (onArt) MaterialTheme.typography.titleLarge.copy(shadow = OnArtHalo) else MaterialTheme.typography.titleLarge,
+            )
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StoreBadge(game, Modifier.size(24.dp))
@@ -353,7 +358,10 @@ private fun Identity(game: Game, fetching: Boolean, cover: Boolean = true) {
                 game.info.details.split(" · ").filter { it.isNotEmpty() }.forEach { Chip(it) }
             }
             val played = playedText(game)
-            if (played != null) Text(played, Modifier.padding(top = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall)
+            if (played != null) Text(
+                played, Modifier.padding(top = 8.dp), color = playedInk,
+                style = if (onArt) MaterialTheme.typography.bodySmall.copy(shadow = OnArtHalo) else MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

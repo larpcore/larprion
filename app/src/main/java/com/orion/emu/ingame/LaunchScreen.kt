@@ -45,6 +45,9 @@ import com.orion.emu.ui.GlassButton
 import com.orion.emu.ui.Ink
 import com.orion.emu.ui.InkSoft
 import com.orion.emu.ui.Night
+import com.orion.emu.ui.OnArt
+import com.orion.emu.ui.OnArtHalo
+import com.orion.emu.ui.OnArtSoft
 import com.orion.emu.ui.LocalTheme
 import com.orion.emu.ui.ThemeBackground
 import com.orion.emu.ui.glass
@@ -87,6 +90,7 @@ fun LaunchScreen(launch: Launch, onMenu: () -> Unit = {}) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.38f to Color.Transparent, 1f to Color(0xF2000000))))
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xA6000000), 0.55f to Color.Transparent)))
 
+        val onArt = launch.hero != null
         Column(
             Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.displayCutout)
                 .padding(start = 32.dp, end = 32.dp, bottom = 26.dp).widthIn(max = 460.dp),
@@ -94,7 +98,11 @@ fun LaunchScreen(launch: Launch, onMenu: () -> Unit = {}) {
             if (launch.logo != null) {
                 AsyncImage(launch.logo, launch.title, Modifier.widthIn(max = 260.dp).height(78.dp), contentScale = ContentScale.Fit, alignment = Alignment.BottomStart)
             } else {
-                Text(launch.title, color = Ink, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    launch.title, color = if (onArt) OnArt else Ink,
+                    style = if (onArt) MaterialTheme.typography.displaySmall.copy(shadow = OnArtHalo) else MaterialTheme.typography.displaySmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             }
             Spacer(Modifier.height(16.dp))
             Row(
@@ -103,14 +111,16 @@ fun LaunchScreen(launch: Launch, onMenu: () -> Unit = {}) {
             ) {
                 CircularProgressIndicator(Modifier.size(17.dp), color = Amber, strokeWidth = 2.5.dp, trackColor = Color(0x33FFFFFF), strokeCap = StrokeCap.Round)
                 Spacer(Modifier.width(11.dp))
-                Crossfade(launch.status, label = "status") { Text(it, color = Ink, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Crossfade(launch.status, label = "status") {
+                    Text(it, color = OnArt, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (slow) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     GlassButton("Open the menu", onArt = true, onClick = onMenu)
                     Spacer(Modifier.width(10.dp))
-                    Text("Taking long?", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+                    Text("Taking long?", color = if (onArt) OnArtSoft else InkSoft, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

@@ -123,7 +123,7 @@ fun StoreAbout(model: LibraryViewModel, game: Game) {
                     )
                 }
             }
-            RoundButton(Icons.Close, "Close", Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp)) { viewing = null }
+            RoundButton(Icons.Close, "Close", Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp), onArt = true) { viewing = null }
         }
     }
 }

@@ -661,15 +661,34 @@ private fun imageFormatOf(file: File): String {
     }
 }
 
-private fun imageExtensionFor(mime: String?): String = when (mime?.substringBefore(';')?.trim()?.lowercase()) {
-    "image/jpeg", "image/jpg", "image/pjpeg" -> "jpg"
-    "image/png" -> "png"
-    "image/webp" -> "webp"
-    "image/gif" -> "gif"
-    "image/bmp", "image/x-ms-bmp" -> "bmp"
-    "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence" -> "heic"
-    "image/avif", "image/avif-sequence" -> "avif"
-    else -> ""
+private fun imageExtensionFor(mime: String?): String {
+    val clean = mime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    return when (clean) {
+        "image/jpeg", "image/jpg", "image/pjpeg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        "image/bmp", "image/x-ms-bmp" -> "bmp"
+        "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence" -> "heic"
+        "image/avif", "image/avif-sequence" -> "avif"
+        else -> if (clean.startsWith("image/")) {
+            clean.removePrefix("image/").substringBefore('+').filter { it.isLetterOrDigit() }.take(5)
+        } else ""
+    }
+}
+
+private fun imageExtensionForName(name: String?): String {
+    val ext = name?.substringAfterLast('.', "")?.trim()?.lowercase().orEmpty()
+    return when (ext) {
+        "jpeg", "jpg" -> "jpg"
+        "png" -> "png"
+        "webp" -> "webp"
+        "gif" -> "gif"
+        "bmp" -> "bmp"
+        "heic", "heif" -> "heic"
+        "avif" -> "avif"
+        else -> ext.filter { it.isLetterOrDigit() }.take(5)
+    }
 }
 
 /** A fresh, app-private destination for a picked or imported background picture. */
@@ -680,21 +699,20 @@ private fun newBackgroundFile(context: Context): File {
 }
 
 /**
- * Renames a saved picture to an extension image loaders recognise. A picture whose header is known (or whose
- * picker MIME type is an image type) is kept even if BitmapFactory cannot probe it here: some formats decode fine
- * through Coil/ImageDecoder but return empty bounds, and rejecting those showed a false read error.
+ * Gives a saved picture an extension image loaders recognise. The system picker has already restricted the
+ * choice to an image, so a non-empty file is kept even when BitmapFactory cannot probe it here: some valid
+ * formats (and some provider streams) only decode through ImageDecoder/Coil, and rejecting those showed a
+ * false "Could not read that picture". Null is returned only for a missing or empty file.
  */
-private fun prepareBackgroundImage(file: File, mime: String? = null): File? {
+private fun prepareBackgroundImage(file: File, mime: String? = null, nameHint: String? = null): File? {
     if (!file.isFile || file.length() <= 0L) return null
     val sniffed = imageFormatOf(file)
     val fromMime = imageExtensionFor(mime)
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
-    val decodable = bounds.outWidth > 0 && bounds.outHeight > 0
-    if (!decodable && sniffed == "img" && fromMime.isEmpty()) return null
+    val fromName = imageExtensionForName(nameHint)
     val ext = when {
         sniffed != "img" -> sniffed
         fromMime.isNotEmpty() -> fromMime
+        fromName.isNotEmpty() -> fromName
         else -> "img"
     }
     if (file.extension.equals(ext, ignoreCase = true)) return file
@@ -704,7 +722,7 @@ private fun prepareBackgroundImage(file: File, mime: String? = null): File? {
 }
 
 /** Copies a picked image into app storage, validating it and keeping the old picture untouched if it fails. */
-private fun saveBackgroundImage(context: Context, input: java.io.InputStream, mime: String? = null): File? {
+private fun saveBackgroundImage(context: Context, input: java.io.InputStream, mime: String? = null, nameHint: String? = null): File? {
     val temp = newBackgroundFile(context)
     val copied = runCatching {
         input.use { src -> temp.outputStream().use { src.copyTo(it) } }
@@ -714,18 +732,29 @@ private fun saveBackgroundImage(context: Context, input: java.io.InputStream, mi
         temp.delete()
         return null
     }
-    return prepareBackgroundImage(temp, mime) ?: run {
+    return prepareBackgroundImage(temp, mime, nameHint) ?: run {
         temp.delete()
         null
     }
 }
 
-/** Reads the picked picture from its provider URI; returns null only when the stream itself cannot be read. */
+/** Reads the picked picture from its provider URI, trying both the stream and file-descriptor routes. */
 private fun savePickedBackgroundImage(context: Context, uri: android.net.Uri): File? {
     val resolver = context.contentResolver
     val mime = runCatching { resolver.getType(uri) }.getOrNull()
+    val nameHint = runCatching {
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+    runCatching {
+        resolver.openInputStream(uri)?.use { input -> saveBackgroundImage(context, input, mime, nameHint) }
+    }.getOrNull()?.let { return it }
+    // Some document providers only hand out a file descriptor
     return runCatching {
-        resolver.openInputStream(uri)?.use { input -> saveBackgroundImage(context, input, mime) }
+        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            saveBackgroundImage(context, java.io.FileInputStream(pfd.fileDescriptor), mime, nameHint)
+        }
     }.getOrNull()
 }
 
@@ -1122,6 +1151,9 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                     SettingRow("Choose a picture", detail = "Replaces the Material background while the switch above is on", icon = Icons.Picture, onClick = { pickBackground() })
                     if (config.customBackground) {
                         ToggleRow("Adapt colours from background", "Picks the Material 3 seed and tinted background and cards from your picture", Icons.Palette, config.adaptColorsFromBackground) { patch { cfg -> cfg.copy(adaptColorsFromBackground = it) } }
+                        SliderRow("Dim", config.backgroundDim, 0f..0.95f, "${(config.backgroundDim * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundDim = it) } }
+                        SliderRow("Background blur", config.backgroundBlurDp, 0f..40f, "${config.backgroundBlurDp.toInt()} dp") { patch { cfg -> cfg.copy(backgroundBlurDp = it) } }
+                        SliderRow("Zoom", config.backgroundZoom, 1f..2.5f, "${(config.backgroundZoom * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundZoom = it) } }
                         SettingRow("Remove picture", icon = Icons.Trash, onClick = {
                             val old = config.backgroundImagePath
                             patch { cfg -> cfg.copy(customBackground = false, backgroundImagePath = "") }

@@ -317,6 +317,6 @@ private fun Hint(button: String, does: String) {
             Text(button, color = Amber, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
         Spacer(Modifier.width(4.dp))
-        Text(does, color = Ink, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Text(does, color = OnArt, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }

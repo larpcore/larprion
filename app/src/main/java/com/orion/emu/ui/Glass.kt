@@ -61,6 +61,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -127,6 +128,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -166,6 +168,13 @@ var SurfaceInk by mutableStateOf(Color(0xFFF5F5F7))
 var InkSoft by mutableStateOf(Color(0xADEBEBF0))
 var InkFaint by mutableStateOf(Color(0x75EBEBF0))
 var Danger by mutableStateOf(Color(0xFFFF7B72))
+
+/** Text and icons that sit on artwork or a fixed dark scrim, never on a Material surface. These stay light in
+ *  every theme, so a light Material palette cannot turn labels over a cover black-on-black. */
+val OnArt = Color(0xFFF5F5F7)
+val OnArtSoft = Color(0xC7F5F5F7)
+val OnArtChip = Color(0x99070708)
+val OnArtHalo: Shadow = Shadow(Color.Black.copy(alpha = 0.72f), Offset(0f, 1f), 10f)
 
 val AccentBrush: Brush get() = Brush.verticalGradient(listOf(AmberLight, AmberDeep))
 /** Solid sheets: dialogs, the add panel, messages. */
@@ -251,8 +260,9 @@ private val CardBase: Color get() = ThemeStore.active.cardColor
 /** The cards' own backing; a page that lays them over a picture asks for a thinner one. */
 val LocalCard = compositionLocalOf { CardBase }
 
-/** Keeps words that stand on the open sky readable when a star passes behind them. */
-val Halo: Shadow get() = Shadow(Night, Offset.Zero, 16f)
+/** Keeps words that stand on the open sky readable when a star passes behind them. Always a dark halo:
+ *  a light-theme surface colour here made light text glow and dark text blur into the background. */
+val Halo: Shadow get() = Shadow(Color.Black.copy(alpha = 0.62f), Offset.Zero, 14f)
 
 /** Dialogs opened over a running game (the layout editor) are thin glass the game shows through, and do not darken it. */
 val LocalThinDialogs = compositionLocalOf { false }
@@ -365,10 +375,36 @@ fun Modifier.pressable(
     }
 }
 
+/**
+ * The controller focus ring for Material 3 controls, which own their own click handling. Put it before the
+ * component's own modifier chain so it observes the focus node the component creates; the ring uses the same
+ * amber as [pressable] so a gamepad sees one consistent focus style everywhere.
+ */
+fun Modifier.padFocus(enabled: Boolean = true, ring: Color = Amber, cornerRadius: Dp = 18.dp): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    onFocusChanged { focused = it.isFocused }.drawWithContent {
+        drawContent()
+        if (focused && enabled) {
+            val stroke = 2.dp.toPx()
+            val inset = stroke / 2f
+            val room = (size.height - stroke).coerceAtLeast(0f)
+            drawRoundRect(
+                color = ring,
+                topLeft = Offset(inset, inset),
+                size = Size((size.width - stroke).coerceAtLeast(0f), room),
+                cornerRadius = CornerRadius(minOf(cornerRadius.toPx(), room / 2f)),
+                style = Stroke(stroke),
+            )
+        }
+    }
+}
+
 @Composable
 fun AccentButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    val view = LocalView.current
     Button(
-        onClick = onClick, enabled = enabled, modifier = modifier,
+        onClick = { Feel.play(view, Feel.Cue.TAP); onClick() }, enabled = enabled,
+        modifier = modifier.padFocus(enabled = enabled),
         shape = RoundedCornerShape(20.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -398,11 +434,24 @@ fun ButtonRow(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Ink, enabled: Boolean = true, onArt: Boolean = false, onClick: () -> Unit) {
+    val view = LocalView.current
     val danger = tint == Danger
     OutlinedButton(
-        onClick = onClick, enabled = enabled, modifier = modifier,
+        onClick = { Feel.play(view, Feel.Cue.TAP); onClick() }, enabled = enabled,
+        modifier = modifier.padFocus(enabled = enabled),
         shape = RoundedCornerShape(20.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (onArt) OnArtChip else Color.Transparent,
+            contentColor = when {
+                danger -> MaterialTheme.colorScheme.error
+                onArt -> OnArt
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        ),
+        border = BorderStroke(
+            1.dp,
+            if (onArt) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 0.5f else 0.25f),
+        ),
     ) {
         if (icon != null) {
             Icon(icon, null, Modifier.size(18.dp))
@@ -414,11 +463,18 @@ fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? 
 
 @Composable
 fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink, size: Dp = 40.dp, onArt: Boolean = false, onClick: () -> Unit) {
+    val view = LocalView.current
     FilledTonalIconButton(
-        onClick = onClick, modifier = modifier.size(size),
+        onClick = { Feel.play(view, Feel.Cue.TAP); onClick() },
+        modifier = modifier.size(size).padFocus(cornerRadius = size / 2),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = if (tint == Danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            containerColor = if (onArt) OnArtChip else MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = when {
+                tint == Danger -> MaterialTheme.colorScheme.error
+                tint == Amber -> Amber
+                onArt -> OnArt
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         ),
     ) { Icon(icon, label, Modifier.size(size * 0.5f)) }
 }
@@ -427,12 +483,14 @@ fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier,
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     if (options.isEmpty()) return
+    val view = LocalView.current
     val safe = selected.coerceIn(0, options.lastIndex)
     SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
                 selected = index == safe,
-                onClick = { onSelect(index) },
+                onClick = { Feel.play(view, Feel.Cue.SELECT); onSelect(index) },
+                modifier = Modifier.padFocus(cornerRadius = 20.dp),
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 icon = {},
                 label = {
@@ -464,9 +522,12 @@ private val LocalToggleFocusable = staticCompositionLocalOf { true }
 @Composable
 fun Toggle(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val toggleFocusable = LocalToggleFocusable.current
+    val view = LocalView.current
     Switch(
-        checked = checked, onCheckedChange = onChange, enabled = enabled,
-        modifier = modifier.focusProperties { canFocus = toggleFocusable },
+        checked = checked,
+        onCheckedChange = { next -> Feel.play(view, if (next) Feel.Cue.ON else Feel.Cue.OFF); onChange(next) },
+        enabled = enabled,
+        modifier = modifier.focusProperties { canFocus = toggleFocusable }.padFocus(enabled = enabled, cornerRadius = 16.dp),
         colors = SwitchDefaults.colors(
             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
             checkedTrackColor = MaterialTheme.colorScheme.primary,

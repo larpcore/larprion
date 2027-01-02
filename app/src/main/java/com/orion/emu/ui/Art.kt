@@ -81,7 +81,7 @@ private fun Placeholder(title: String, showTitle: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         if (showTitle) Text(
-            title, Modifier.padding(12.dp), color = Ink, style = MaterialTheme.typography.titleMedium,
+            title, Modifier.padding(12.dp), color = OnArt, style = MaterialTheme.typography.titleMedium.copy(shadow = OnArtHalo),
             textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis,
         )
     }

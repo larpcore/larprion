@@ -64,8 +64,12 @@ class LibraryActivity : ComponentActivity(), Host {
     private var storageReceiverActive = false
     private var whenPicked: ((Uri) -> Unit)? = null
 
-    private val picture = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) whenPicked?.invoke(uri)
+    private val picture = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            // keep the grant across the coroutine that copies the picture, and across activity pauses
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            whenPicked?.invoke(uri)
+        }
         whenPicked = null
     }
 
@@ -255,7 +259,7 @@ class LibraryActivity : ComponentActivity(), Host {
 
     override fun pickPicture(onPicked: (Uri) -> Unit) {
         whenPicked = onPicked
-        picture.launch("image/*")
+        picture.launch(arrayOf("image/*"))
     }
 
     override fun pickVideo(onPicked: (Uri) -> Unit) {

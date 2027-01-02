@@ -453,13 +453,13 @@ private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xD9000000))))
         Box(Modifier.matchParentSize().glassEdge(shape))
         Row(
-            Modifier.align(Alignment.TopStart).padding(14.dp).clip(CircleShape).background(Color(0xA6070708)).glassEdge(CircleShape)
+            Modifier.align(Alignment.TopStart).padding(14.dp).clip(CircleShape).background(OnArtChip).glassEdge(CircleShape)
                 .padding(start = 9.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Clock, null, Modifier.size(15.dp), tint = Amber)
             Spacer(Modifier.width(6.dp))
-            Text("Continue playing", color = Ink, style = MaterialTheme.typography.labelLarge)
+            Text("Continue playing", color = OnArt, style = MaterialTheme.typography.labelLarge.copy(shadow = OnArtHalo))
         }
         StoreBadge(game, Modifier.align(Alignment.TopEnd).padding(14.dp))
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.Bottom) {
@@ -469,8 +469,8 @@ private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean
                 // translated first, as a whole, and only then broken into its two lines
                 val played = playedText(game)?.let { com.orion.emu.i18n.Tr.t(it).replace(" · ", "\n") }
                 if (played != null) Text(
-                    played, Modifier.padding(top = 8.dp), color = InkSoft,
-                    style = MaterialTheme.typography.bodySmall.copy(shadow = Halo), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    played, Modifier.padding(top = 8.dp), color = OnArtSoft,
+                    style = MaterialTheme.typography.bodySmall.copy(shadow = OnArtHalo), maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -484,7 +484,7 @@ private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean
 fun TitleArt(game: Game, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.BottomStart) {
         if (game.logo != null) GameArt(game.logo, game.name, Modifier.fillMaxSize(), ContentScale.Fit, Alignment.BottomStart)
-        else Text(game.name, color = Ink, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        else Text(game.name, color = OnArt, style = MaterialTheme.typography.titleLarge.copy(shadow = OnArtHalo), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -528,7 +528,7 @@ private fun WideCard(
             if (draggable) Box(
                 Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color(0xA6101012)).then(handleDrag),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Drag, "Drag to arrange", Modifier.size(17.dp), tint = Ink) }
+            ) { Icon(Icons.Drag, "Drag to arrange", Modifier.size(17.dp), tint = OnArt) }
         }
         Caption(game, status)
     }
@@ -564,7 +564,7 @@ internal fun StoreBadge(game: Game, modifier: Modifier = Modifier) {
         else -> return
     }
     Box(modifier.size(28.dp).clip(CircleShape).background(Color(0xA6101012)), contentAlignment = Alignment.Center) {
-        Icon(mark.first, mark.second, Modifier.size(17.dp), tint = Ink)
+        Icon(mark.first, mark.second, Modifier.size(17.dp), tint = OnArt)
     }
 }
 
@@ -572,7 +572,7 @@ internal fun StoreBadge(game: Game, modifier: Modifier = Modifier) {
 @Composable
 internal fun SteamBadge(modifier: Modifier = Modifier) {
     Box(modifier.size(28.dp).clip(CircleShape).background(Color(0xA6101012)), contentAlignment = Alignment.Center) {
-        Icon(Icons.Steam, "Steam", Modifier.size(17.dp), tint = Ink)
+        Icon(Icons.Steam, "Steam", Modifier.size(17.dp), tint = OnArt)
     }
 }
 

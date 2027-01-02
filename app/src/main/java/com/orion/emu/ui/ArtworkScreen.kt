@@ -167,6 +167,6 @@ private fun Sign(icon: ImageVector, text: String) {
     Column(Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, Modifier.size(24.dp), tint = Amber)
         Spacer(Modifier.height(6.dp))
-        Text(text, color = InkSoft, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        Text(text, color = OnArtSoft, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
