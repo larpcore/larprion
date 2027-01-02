@@ -10,11 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,13 +102,15 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
     var descriptor by remember { mutableStateOf<ToolDescriptor?>(null) }
     var pickActionId by remember { mutableStateOf("install") }
     var mods by remember { mutableStateOf<List<ToolModInfo>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var toolsLoading by remember { mutableStateOf(true) }
+    var toolLoading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var toolsLoaded by remember { mutableStateOf(false) }
     var loadedFor by remember { mutableStateOf<String?>(null) }
+    var savedLoads by remember { mutableStateOf<Map<String, ModLoad>>(emptyMap()) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var progressLabel by remember { mutableStateOf<String?>(null) }
     var cancelRequested by remember { mutableStateOf(false) }
@@ -144,27 +142,31 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
         } else p.executeAction(context, f, actionId, params, cb)
     }
 
-    val game = opened?.let { tool ->
-        model.games.orEmpty().firstOrNull { g -> tool.executables.any { g.program?.name.equals(it, true) } }
+    fun gameOf(tool: ImportedTool?) = tool?.let { t ->
+        model.games.orEmpty().firstOrNull { g -> t.executables.any { g.program?.name.equals(it, true) } }
     }
+    val game = gameOf(opened)
     val folder = customFolder ?: game?.program?.let { GameFiles.gameFolder(it)?.absolutePath }
+    fun folderOf(tool: ImportedTool?): String? {
+        if (tool == null) return null
+        if (opened?.id == tool.id) return folder
+        return prefs.getString("folder_${tool.id}", null)
+            ?: gameOf(tool)?.program?.let { GameFiles.gameFolder(it)?.absolutePath }
+    }
 
     LaunchedEffect(refresh) {
-        // the first fill gets a spinner; later refreshes update the lists in place
-        if (!toolsLoaded) loading = true
+        // the first fill shows the page structure with quiet placeholders; later refreshes update in place
+        if (!toolsLoaded) toolsLoading = true
         tools = withContext(Dispatchers.IO) { runCatching { ModTools.installed(context) }.getOrDefault(emptyList()) }
-        loading = false
+        toolsLoading = false
         toolsLoaded = true
     }
-    LaunchedEffect(opened, folder, refresh) {
+    LaunchedEffect(opened?.id, folder, refresh) {
         val t = opened
-        if (t == null) {
-            plugin = null; descriptor = null; mods = emptyList(); listItems = emptyMap(); imageMap = emptyMap(); loadedFor = null
-            return@LaunchedEffect
-        }
-        // switching tools shows a spinner; refreshing data after an action updates in place
+        if (t == null) { toolLoading = false; return@LaunchedEffect }
+        // switching keeps any cached data visible until the new tool is ready; refreshes update in place
         val sameTool = loadedFor == t.id
-        if (!sameTool) { loading = true; plugin = null; descriptor = null }
+        if (!sameTool) toolLoading = true
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val p = ModTools.loadPlugin(context, t)
@@ -186,11 +188,13 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                 }
             }
         }
+        if (opened?.id != t.id) return@LaunchedEffect
         result.onSuccess {
             plugin = it.plugin; descriptor = it.descriptor; mods = it.mods; listItems = it.lists; imageMap = it.images
             loadedFor = t.id; error = null
-        }.onFailure { if (!sameTool) { plugin = null; descriptor = null }; error = it.message ?: it.toString() }
-        loading = false
+            savedLoads = savedLoads + (t.id to it)
+        }.onFailure { error = it.message ?: it.toString() }
+        if (opened?.id == t.id) toolLoading = false
     }
     fun runTask(label: String, task: () -> Unit, done: () -> Unit = {}) {
         if (busy != null) return
@@ -219,7 +223,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
             editItemTarget != null -> editItemTarget = null
             folderPicker -> { folderPicker = false; pendingFolderRow = null }
             openedPage != null -> openedPage = null
-            opened != null -> { opened = null; plugin = null; mods = emptyList(); openedPage = null }
+            opened != null -> { opened = null; openedPage = null; error = null }
         }
     }
 
@@ -451,216 +455,271 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
         bottom = safe.calculateBottomPadding() + 16.dp,
     )
     val wide = Modifier.widthIn(max = 620.dp)
-    val list = rememberLazyListState()
+    val holder = rememberSaveableStateHolder()
 
-    PinnedPage(page, scrolled = { list.canScrollBackward }, header = {
-        ScreenTitle(
-            if (opened == null) "Mod manager" else (opened?.title ?: "Mod manager"),
-            subtitle = if (opened != null) descriptor?.game?.title?.ifBlank { null } else null,
-            modifier = wide,
-            onBack = {                if (openedPage != null) openedPage = null
-                else if (opened != null) { opened = null; plugin = null; mods = emptyList(); openedPage = null }
-                else model.back()
-            },
-        )
-    }) { inner ->
-        AnimatedContent(
-            (opened?.id ?: "-") to (openedPage ?: ""), Modifier.fillMaxSize(),
-            transitionSpec = {
-                (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300)) { it / 24 }) togetherWith fadeOut(tween(90))
-            },
-            label = "modmanager",
-        ) { _ ->
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner,
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (opened == null) {
-                item {
-                    SettingsGroup("Mod tools", wide) {
-                        SettingRow("Import mod tool", icon = Icons.Download,
-                            detail = "Choose a .zip or .7z tool package",
-                            onClick = if (busy == null) ({ toolPicker.launch(arrayOf("application/zip", "application/x-7z-compressed", "*/*")) }) else null)
-                        if (loading) CircularProgressIndicator(Modifier.padding(16.dp), color = Amber, strokeWidth = 2.dp)
-                        else if (tools.isEmpty()) SettingRow("No mod tools imported", detail = "Import a tool package to begin", icon = Icons.Package)
-                        else for (tool in tools) SettingRow(
-                            tool.title, icon = Icons.Package, value = "v${tool.version}",
-                            detail = tool.gameTitle.ifBlank { "Tap to open" },
-                            onClick = { opened = tool; error = null },
-                            trailing = { RoundButton(Icons.Trash, "Remove ${tool.title}", size = 32.dp) {
-                                if (busy == null) runTask("Removing ${tool.title}...", { ModTools.remove(tool) }, done = { refresh++ })
-                            } },
-                        )
-                    }
-                }
-            } else {
-                if (busy != null || error != null || message != null) {
-                    item {
-                        SettingsGroup("Status", wide) {
-                            val b = busy
-                            if (b != null) SettingRow(b, icon = Icons.Download,
-                                detail = progressLabel ?: (progress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "Working..."),
-                                trailing = {
-                                    Row {
-                                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Amber)
-                                        Spacer(Modifier.size(6.dp))
-                                        RoundButton(Icons.Close, "Cancel", size = 26.dp) { cancelRequested = true }
-                                    }
-                                })
-                            message?.let { SettingRow(it, icon = Icons.Check) }
-                            error?.let { SettingRow("Something went wrong", detail = it, icon = Icons.Close) }
+    AnimatedContent(
+        targetState = ModPage(opened, openedPage.takeIf { opened != null }),
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            fun depth(p: ModPage) = (if (p.tool != null) 1 else 0) + (if (p.pageId != null) 1 else 0)
+            if (depth(targetState) > depth(initialState)) forward() else backward()
+        },
+        label = "modmanager",
+    ) { view ->
+        holder.SaveableStateProvider("${view.tool?.id ?: "-"}:${view.pageId ?: ""}") {
+            val list = rememberLazyListState()
+            val tool = view.tool
+            val pageId = view.pageId
+            val active = tool != null && opened?.id == tool.id
+            val cached = tool?.id?.let { savedLoads[it] }
+            val ready = active && loadedFor == tool.id
+            val pagePlugin = if (ready) plugin else cached?.plugin
+            val pageDescriptor = if (ready) descriptor else cached?.descriptor
+            val pageMods = if (ready) mods else cached?.mods.orEmpty()
+            val pageLists = if (ready) listItems else cached?.lists.orEmpty()
+            val pageImages = if (ready) imageMap else cached?.images.orEmpty()
+            val pageGame = if (active) game else gameOf(tool)
+            val pageFolder = folderOf(tool)
+            val missing = tool != null && pagePlugin == null
+            val pageLoading = missing && (toolLoading || error == null)
+
+            PinnedPage(page, scrolled = { list.canScrollBackward }, header = {
+                ScreenTitle(
+                    tool?.title ?: "Mod manager",
+                    subtitle = if (tool != null) pageDescriptor?.game?.title?.ifBlank { null } else null,
+                    modifier = wide,
+                    onBack = {
+                        when {
+                            openedPage != null -> openedPage = null
+                            opened != null -> { opened = null; openedPage = null; error = null }
+                            else -> model.back()
                         }
-                    }
-                }
-                item {
-                    SettingsGroup("Game", wide) {
-                        if (game == null) SettingRow("Game not found", detail = "Add the game to your library or choose its folder", icon = Icons.Package)
-                        else SettingRow(game.name, icon = Icons.Package, value = "Selected", detail = game.program?.parentFile?.absolutePath)
-                        SettingRow("Game location", icon = Icons.Folder,
-                            value = folder?.substringAfterLast('/') ?: "Not found",
-                            detail = folder ?: "Choose the folder holding the game executable",
-                            onClick = { folderPicker = true })
-                        if (customFolder != null) SettingRow("Use the game's own folder", icon = Icons.Undo, onClick = {
-                            customFolder = null
-                            opened?.let { prefs.edit().remove("folder_${it.id}").apply() }
-                        })
-                        val backupCount = opened?.let { ModTools.backups(context, it.id).size } ?: 0
-                        if (backupCount > 0) SettingRow(
-                            "Rollback previous plugin version", icon = Icons.Undo,
-                            detail = "$backupCount backup(s) available",
-                            onClick = if (busy == null) ({ opened?.let { confirmRollback = it } }) else null,
-                        )
-                    }
-                }
-                val desc = descriptor
-                val activePage = desc?.pages?.firstOrNull { it.id == openedPage }
-                val activeSections = activePage?.sections ?: desc?.sections ?: emptyList()
-                val activeLists = activePage?.lists ?: desc?.lists ?: emptyList()
-                if (desc != null && openedPage == null && desc.pages.isNotEmpty()) {
-                    item {
-                        SettingsGroup("Pages", wide) {
-                            for (page in desc.pages) SettingRow(page.title, icon = Icons.Folder, detail = "Open page", onClick = { openedPage = page.id })
-                        }
-                    }
-                }
-                if (desc != null) {
-                    for (section in activeSections) {
-                        item {
-                            SettingsGroup(section.title, wide) {
-                                if (folder == null || plugin == null) {
-                                    SettingRow("Waiting for game folder and tool...", detail = error ?: "Set the game location first")
-                                } else for (row in section.rows) {
-                                    val enabled = busy == null && folder != null && plugin != null
-                                    val settingKey = "set_${opened?.id}_${row.key ?: row.id}"
-                                    when (row.type) {
-                                        ToolRowType.IMAGE -> {
-                                            val bmp = imageMap[row.id]?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                                            if (bmp != null) Image(bitmap = bmp.asImageBitmap(), contentDescription = row.label, modifier = Modifier.widthIn(max = 520.dp).padding(8.dp))
-                                            else SettingRow(row.label, icon = Icons.Frame, detail = row.detail ?: "Image preview unavailable")
-                                        }
-                                        ToolRowType.INFO -> SettingRow(row.label, icon = Icons.Package, detail = row.detail, value = row.value)
-                                        ToolRowType.TOGGLE -> SettingRow(row.label, icon = Icons.Check, detail = row.detail,
-                                            trailing = { Toggle(prefs.getBoolean(settingKey, row.value == "true")) { checked ->
-                                                prefs.edit().putBoolean(settingKey, checked).apply()
-                                                val p = plugin; val f = folder
-                                                if (enabled && p != null && f != null) runTask("Saving ${row.label}...", {
-                                                    execAction(p, f, row.id, ToolActionParams(flag = checked, key = row.key ?: row.id), onProgress)
-                                                }, done = { refresh++ })
-                                            } })
-                                        ToolRowType.TEXT_INPUT -> SettingRow(row.label, icon = Icons.Pencil,
-                                            value = (prefs.getString(settingKey, row.value ?: "") ?: "").ifBlank { "None" }, detail = row.detail,
-                                            onClick = if (enabled) ({ editRow = row }) else null)
-                                        ToolRowType.NUMBER_INPUT -> SettingRow(row.label, icon = Icons.Gauge,
-                                            value = (prefs.getString(settingKey, row.value ?: "") ?: "").ifBlank { "Default" }, detail = row.detail,
-                                            onClick = if (enabled) ({ editRow = row }) else null)
-                                        ToolRowType.DROPDOWN -> SettingRow(row.label, icon = Icons.More,
-                                            value = (prefs.getString(settingKey, row.value ?: "") ?: "").ifBlank { "Default" }, detail = row.detail,
-                                            onClick = if (enabled) ({ dropRow = row }) else null)
-                                        ToolRowType.PICK_FOLDER -> SettingRow(row.label, icon = Icons.Folder, detail = row.detail, onClick = if (enabled) ({ pendingFolderRow = row; folderPicker = true }) else null)
-                                        ToolRowType.PICK_FILE -> SettingRow(row.label, icon = Icons.Folder, detail = row.detail,
-                                            onClick = if (enabled) ({ pendingFileRow = row; filePicker.launch(if (row.options.isEmpty()) arrayOf("*/*") else row.options.toTypedArray()) }) else null)
-                                        ToolRowType.PICK_ARCHIVE -> SettingRow(row.label, icon = Icons.Download, detail = row.detail,
-                                            onClick = if (enabled) ({ pickActionId = row.id; modPicker.launch(arrayOf("application/zip", "application/x-7z-compressed", "*/*")) }) else null)
-                                        ToolRowType.BUTTON -> SettingRow(row.label, icon = Icons.Sync, detail = row.detail,
-                                            onClick = if (enabled) ({ triggerRow(row) }) else null)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                for (list in activeLists) {
-                    item {
-                        SettingsGroup(list.title, wide) {
-                            val items = listItems[list.id].orEmpty()
-                            if (items.isEmpty()) SettingRow(list.emptyText, icon = Icons.Package)
-                            else for (item in items) {
+                    },
+                )
+            }) { inner ->
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = list, contentPadding = inner,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    if (tool == null) {
+                        item(key = "tools") {
+                            SettingsGroup("Mod tools", wide) {
                                 SettingRow(
-                                    item.title, icon = Icons.Package, detail = item.detail,
-                                    value = item.value ?: if (item.checked == true) "On" else if (item.checked == false) "Off" else null,
-                                    onClick = if (item.editable && busy == null) ({ editItemTarget = list to item }) else null,
-                                    trailing = {
-                                        Row {
-                                            if (item.reorder) {
-                                                RoundButton(Icons.Up, "Move up", size = 30.dp) {
-                                                    val p = plugin; val f = folder
-                                                    if (busy == null && p is ModToolOrderPlugin && f != null) runTask("Reordering...", { p.moveItem(context, f, list.id, item.id, -1) }, done = { refresh++ })
-                                                }
-                                                RoundButton(Icons.Down, "Move down", size = 30.dp) {
-                                                    val p = plugin; val f = folder
-                                                    if (busy == null && p is ModToolOrderPlugin && f != null) runTask("Reordering...", { p.moveItem(context, f, list.id, item.id, 1) }, done = { refresh++ })
-                                                }
-                                            }
-                                            for (action in item.actions) RoundButton(Icons.More, action.label, size = 32.dp) {
-                                                if (busy == null) triggerRow(action, item)
-                                            }
-                                        }
-                                    },
+                                    "Import mod tool", icon = Icons.Download,
+                                    detail = "Choose a .zip or .7z tool package",
+                                    onClick = if (busy == null) ({ toolPicker.launch(arrayOf("application/zip", "application/x-7z-compressed", "*/*")) }) else null,
+                                )
+                                if (toolsLoading && tools.isEmpty()) {
+                                    LoadingRow("Looking for mod tools…", icon = Icons.Package)
+                                    repeat(2) { SkeletonRow() }
+                                } else if (tools.isEmpty()) {
+                                    SettingRow("No mod tools imported", detail = "Import a tool package to begin", icon = Icons.Package)
+                                } else for (imported in tools) SettingRow(
+                                    imported.title, icon = Icons.Package, value = "v${imported.version}",
+                                    detail = imported.gameTitle.ifBlank { "Tap to open" },
+                                    onClick = { opened = imported; openedPage = null; error = null; message = null },
+                                    trailing = { RoundButton(Icons.Trash, "Remove ${imported.title}", size = 32.dp) {
+                                        if (busy == null) runTask("Removing ${imported.title}...", { ModTools.remove(imported) }, done = { refresh++ })
+                                    } },
                                 )
                             }
                         }
-                    }
-                }
-                if (logs.isNotEmpty()) {
-                    item {
-                        SettingsGroup("Plugin logs", wide) {
-                            SettingRow("Export plugin log", icon = Icons.Download,
-                                detail = "${logs.size} line(s)",
-                                onClick = {
-                                    pendingExport = ToolActionResult(
-                                        exportFileName = "plugin-log.txt",
-                                        exportBytes = logs.joinToString("\n").toByteArray(),
+                    } else {
+                        if (active && (busy != null || error != null || message != null)) {
+                            item(key = "status") {
+                                SettingsGroup("Status", wide) {
+                                    val b = busy
+                                    if (b != null) SettingRow(
+                                        b, icon = Icons.Download,
+                                        detail = progressLabel ?: (progress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "Working..."),
+                                        trailing = {
+                                            Row {
+                                                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Amber)
+                                                Spacer(Modifier.size(6.dp))
+                                                RoundButton(Icons.Close, "Cancel", size = 26.dp) { cancelRequested = true }
+                                            }
+                                        },
                                     )
-                                })
+                                    message?.let { SettingRow(it, icon = Icons.Check) }
+                                    error?.let { SettingRow("Something went wrong", detail = it, icon = Icons.Close) }
+                                }
+                            }
                         }
-                    }
-                }
-                item {
-                    SettingsGroup("Installed mods", wide) {
-                        if (loading) CircularProgressIndicator(Modifier.padding(16.dp), color = Amber, strokeWidth = 2.dp)
-                        else if (mods.isEmpty()) SettingRow("No mods installed", detail = "Install a mod archive to begin", icon = Icons.Package)
-                        else for (mod in mods) SettingRow(
-                            mod.name, icon = Icons.Package, detail = "Version ${mod.version}",
-                            trailing = {
-                                Toggle(mod.enabled) { checked ->
-                                    val p = plugin; val f = folder
-                                    if (busy == null && p != null && f != null) runTask(if (checked) "Enabling mod..." else "Disabling mod...", {
-                                        p.setEnabled(context, f, mod.archiveId, checked, onProgress)
-                                    }, done = { refresh++ })
+                        item(key = "game") {
+                            SettingsGroup("Game", wide) {
+                                if (pageGame == null) SettingRow("Game not found", detail = "Add the game to your library or choose its folder", icon = Icons.Package)
+                                else SettingRow(pageGame.name, icon = Icons.Package, value = "Selected", detail = pageGame.program?.parentFile?.absolutePath)
+                                SettingRow(
+                                    "Game location", icon = Icons.Folder,
+                                    value = pageFolder?.substringAfterLast('/') ?: "Not found",
+                                    detail = pageFolder ?: "Choose the folder holding the game executable",
+                                    onClick = if (active) ({ folderPicker = true }) else null,
+                                )
+                                val pageCustom = if (active) customFolder else tool?.id?.let { prefs.getString("folder_$it", null) }
+                                if (pageCustom != null) SettingRow("Use the game's own folder", icon = Icons.Undo, onClick = if (active) ({
+                                    customFolder = null
+                                    prefs.edit().remove("folder_${tool.id}").apply()
+                                }) else null)
+                                val backupCount = tool?.let { ModTools.backups(context, it.id).size } ?: 0
+                                if (backupCount > 0) SettingRow(
+                                    "Rollback previous plugin version", icon = Icons.Undo,
+                                    detail = "$backupCount backup(s) available",
+                                    onClick = if (active && busy == null) ({ confirmRollback = opened }) else null,
+                                )
+                            }
+                        }
+                        if (pageLoading) {
+                            item(key = "tool-loading") {
+                                SettingsGroup("Tool", wide) {
+                                    LoadingRow("Loading ${tool.title}…", icon = Icons.Package)
+                                    repeat(3) { SkeletonRow() }
                                 }
-                                RoundButton(Icons.Trash, "Remove ${mod.name}", size = 32.dp) {
-                                    val p = plugin; val f = folder
-                                    if (busy == null && p != null && f != null) runTask("Removing mod...", {
-                                        p.uninstall(context, f, mod.archiveId, onProgress)
-                                    }, done = { refresh++ })
+                            }
+                        }
+                        val desc = pageDescriptor
+                        val activePage = desc?.pages?.firstOrNull { it.id == pageId }
+                        val activeSections = activePage?.sections ?: desc?.sections ?: emptyList()
+                        val activeLists = activePage?.lists ?: desc?.lists ?: emptyList()
+                        if (desc != null && pageId == null && desc.pages.isNotEmpty()) {
+                            item(key = "pages") {
+                                SettingsGroup("Pages", wide) {
+                                    for (page in desc.pages) SettingRow(
+                                        page.title, icon = Icons.Folder, detail = "Open page",
+                                        onClick = if (active) ({ openedPage = page.id }) else null,
+                                    )
                                 }
-                            },
-                        )
+                            }
+                        }
+                        if (desc != null) {
+                            for ((index, section) in activeSections.withIndex()) {
+                                item(key = "section:$index:${section.title}") {
+                                    SettingsGroup(section.title, wide) {
+                                        if (pageFolder == null || pagePlugin == null) {
+                                            SettingRow("Waiting for game folder and tool...", detail = error ?: "Set the game location first")
+                                        } else for (row in section.rows) {
+                                            val enabled = active && busy == null && pageFolder != null && pagePlugin != null
+                                            val settingKey = "set_${tool.id}_${row.key ?: row.id}"
+                                            when (row.type) {
+                                                ToolRowType.IMAGE -> {
+                                                    val bmp = pageImages[row.id]?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                                                    if (bmp != null) Image(bitmap = bmp.asImageBitmap(), contentDescription = row.label, modifier = Modifier.widthIn(max = 520.dp).padding(8.dp))
+                                                    else SettingRow(row.label, icon = Icons.Frame, detail = row.detail ?: "Image preview unavailable")
+                                                }
+                                                ToolRowType.INFO -> SettingRow(row.label, icon = Icons.Package, detail = row.detail, value = row.value)
+                                                ToolRowType.TOGGLE -> SettingRow(row.label, icon = Icons.Check, detail = row.detail,
+                                                    trailing = { Toggle(prefs.getBoolean(settingKey, row.value == "true")) { checked ->
+                                                        prefs.edit().putBoolean(settingKey, checked).apply()
+                                                        val p = pagePlugin; val f = pageFolder
+                                                        if (enabled && p != null && f != null) runTask("Saving ${row.label}...", {
+                                                            execAction(p, f, row.id, ToolActionParams(flag = checked, key = row.key ?: row.id), onProgress)
+                                                        }, done = { refresh++ })
+                                                    } })
+                                                ToolRowType.TEXT_INPUT -> SettingRow(row.label, icon = Icons.Pencil,
+                                                    value = (prefs.getString(settingKey, row.value ?: "") ?: "").ifBlank { "None" }, detail = row.detail,
+                                                    onClick = if (enabled) ({ editRow = row }) else null)
+                                                ToolRowType.NUMBER_INPUT -> SettingRow(row.label, icon = Icons.Gauge,
+                                                    value = (prefs.getString(settingKey, row.value ?: "") ?: "").ifBlank { "Default" }, detail = row.detail,
+                                                    onClick = if (enabled) ({ editRow = row }) else null)
+                                                ToolRowType.DROPDOWN -> SettingRow(row.label, icon = Icons.More,
+                                                    value = (prefs.getString(settingKey, row.value ?: "") ?: "").ifBlank { "Default" }, detail = row.detail,
+                                                    onClick = if (enabled) ({ dropRow = row }) else null)
+                                                ToolRowType.PICK_FOLDER -> SettingRow(row.label, icon = Icons.Folder, detail = row.detail, onClick = if (enabled) ({ pendingFolderRow = row; folderPicker = true }) else null)
+                                                ToolRowType.PICK_FILE -> SettingRow(row.label, icon = Icons.Folder, detail = row.detail,
+                                                    onClick = if (enabled) ({ pendingFileRow = row; filePicker.launch(if (row.options.isEmpty()) arrayOf("*/*") else row.options.toTypedArray()) }) else null)
+                                                ToolRowType.PICK_ARCHIVE -> SettingRow(row.label, icon = Icons.Download, detail = row.detail,
+                                                    onClick = if (enabled) ({ pickActionId = row.id; modPicker.launch(arrayOf("application/zip", "application/x-7z-compressed", "*/*")) }) else null)
+                                                ToolRowType.BUTTON -> SettingRow(row.label, icon = Icons.Sync, detail = row.detail,
+                                                    onClick = if (enabled) ({ triggerRow(row) }) else null)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for (listModel in activeLists) {
+                            item(key = "list:${listModel.id}") {
+                                SettingsGroup(listModel.title, wide) {
+                                    val listItemsFor = pageLists[listModel.id].orEmpty()
+                                    if (listItemsFor.isEmpty()) SettingRow(listModel.emptyText, icon = Icons.Package)
+                                    else for (item in listItemsFor) {
+                                        SettingRow(
+                                            item.title, icon = Icons.Package, detail = item.detail,
+                                            value = item.value ?: if (item.checked == true) "On" else if (item.checked == false) "Off" else null,
+                                            onClick = if (item.editable && active && busy == null) ({ editItemTarget = listModel to item }) else null,
+                                            trailing = {
+                                                Row {
+                                                    if (item.reorder) {
+                                                        RoundButton(Icons.Up, "Move up", size = 30.dp) {
+                                                            val p = pagePlugin; val f = pageFolder
+                                                            if (active && busy == null && p is ModToolOrderPlugin && f != null) runTask("Reordering...", { p.moveItem(context, f, listModel.id, item.id, -1) }, done = { refresh++ })
+                                                        }
+                                                        RoundButton(Icons.Down, "Move down", size = 30.dp) {
+                                                            val p = pagePlugin; val f = pageFolder
+                                                            if (active && busy == null && p is ModToolOrderPlugin && f != null) runTask("Reordering...", { p.moveItem(context, f, listModel.id, item.id, 1) }, done = { refresh++ })
+                                                        }
+                                                    }
+                                                    for (action in item.actions) RoundButton(Icons.More, action.label, size = 32.dp) {
+                                                        if (active && busy == null) triggerRow(action, item)
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (active && logs.isNotEmpty()) {
+                            item(key = "logs") {
+                                SettingsGroup("Plugin logs", wide) {
+                                    SettingRow("Export plugin log", icon = Icons.Download,
+                                        detail = "${logs.size} line(s)",
+                                        onClick = {
+                                            pendingExport = ToolActionResult(
+                                                exportFileName = "plugin-log.txt",
+                                                exportBytes = logs.joinToString("\n").toByteArray(),
+                                            )
+                                        })
+                                }
+                            }
+                        }
+                        item(key = "mods") {
+                            SettingsGroup("Installed mods", wide) {
+                                when {
+                                    pageLoading -> {
+                                        LoadingRow("Loading mods…", icon = Icons.Package)
+                                        repeat(2) { SkeletonRow() }
+                                    }
+                                    missing -> SettingRow("Tool could not be loaded", detail = error ?: "Try opening it again", icon = Icons.Close)
+                                    pageMods.isEmpty() -> SettingRow("No mods installed", detail = "Install a mod archive to begin", icon = Icons.Package)
+                                    else -> for (mod in pageMods) SettingRow(
+                                        mod.name, icon = Icons.Package, detail = "Version ${mod.version}",
+                                        trailing = {
+                                            Toggle(mod.enabled) { checked ->
+                                                val p = pagePlugin; val f = pageFolder
+                                                if (active && busy == null && p != null && f != null) runTask(if (checked) "Enabling mod..." else "Disabling mod...", {
+                                                    p.setEnabled(context, f, mod.archiveId, checked, onProgress)
+                                                }, done = { refresh++ })
+                                            }
+                                            RoundButton(Icons.Trash, "Remove ${mod.name}", size = 32.dp) {
+                                                val p = pagePlugin; val f = pageFolder
+                                                if (active && busy == null && p != null && f != null) runTask("Removing mod...", {
+                                                    p.uninstall(context, f, mod.archiveId, onProgress)
+                                                }, done = { refresh++ })
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        }
     }
 }
+
+private data class ModPage(val tool: ImportedTool?, val pageId: String?)
 
 private data class ModLoad(
     val plugin: ModToolPlugin,

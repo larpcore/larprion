@@ -1021,7 +1021,7 @@ internal fun SetupEditor.LogSection(onOpenLogManager: (() -> Unit)? = null) {
     SettingsGroup("Wine") {
         Pick(
             "Wine log", O.log("wine"), values("default" to "As in Settings", "off" to "Nothing", "errors" to "Errors only"),
-            detail = "What Wine itself prints; the channels are chosen in Settings, Troubleshooting", icon = Icons.Terminal,
+            detail = "What Wine itself prints; the channels are chosen in Log manager, Troubleshooting", icon = Icons.Terminal,
         )
     }
     if (wrapper == "dxvk+vkd3d") SettingsGroup("DXVK and VKD3D-Proton") {

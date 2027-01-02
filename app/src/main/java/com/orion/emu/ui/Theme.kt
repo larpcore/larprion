@@ -967,6 +967,7 @@ private fun Material3RolePreview(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
     FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -975,7 +976,11 @@ private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) ->
         options.forEachIndexed { index, option ->
             FilterChip(
                 selected = index == selected,
-                onClick = { onSelect(index) },
+                onClick = {
+                    if (index != selected) Feel.play(view, Feel.Cue.SELECT) else Feel.play(view, Feel.Cue.TAP)
+                    onSelect(index)
+                },
+                modifier = Modifier.padFocus(cornerRadius = 12.dp),
                 label = { Text(option, style = MaterialTheme.typography.labelLarge, maxLines = 1) },
             )
         }

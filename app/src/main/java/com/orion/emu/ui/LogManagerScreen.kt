@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -39,9 +41,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +52,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.preference.PreferenceManager
+import com.orion.emu.core.ArrayUtils
+import com.orion.emu.core.FileUtils
+import com.orion.emu.core.OrionPaths
 import com.orion.emu.core.StringUtils
 import com.orion.emu.i18n.Text
 import com.orion.emu.ingame.GameLog
@@ -62,6 +68,7 @@ import com.orion.emu.library.SetupChoices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -120,6 +127,8 @@ private fun sessionMatchesGame(record: DiagnosticsStore.SessionRecord, game: Gam
 
 private class GameSetupLoaded(val setup: Setup, val choices: SetupChoices)
 
+private data class LogPage(val sessionId: String?, val gameId: String?)
+
 /**
  * Out-of-game diagnostics & log manager: inspects captured sessions, detects crashing or erroring
  * Orion subsystems/mods, and copies scrubbed Markdown reports to paste for debugging.
@@ -133,10 +142,16 @@ fun LogManagerScreen(model: LibraryViewModel) {
     var revision by remember { mutableIntStateOf(0) }
     var sessions by remember { mutableStateOf<List<DiagnosticsStore.SessionRecord>?>(null) }
     var logFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var filesLoaded by remember { mutableStateOf(false) }
     var nextRunDebug by remember { mutableStateOf(DiagnosticsStore.isNextRunDebug(context)) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var selectedGameId by remember { mutableStateOf<String?>(null) }
     var selectedInput by remember { mutableStateOf<DiagnosticsAnalyzer.AnalysisInput?>(null) }
+    var inputFor by remember { mutableStateOf<String?>(null) }
+    var savedInputs by remember { mutableStateOf<Map<String, DiagnosticsAnalyzer.AnalysisInput>>(emptyMap()) }
+    var savedSetups by remember { mutableStateOf<Map<String, GameSetupLoaded>>(emptyMap()) }
+    var setupState by remember { mutableStateOf<Pair<String, GameSetupLoaded?>?>(null) }
+    var setupCheckedFor by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<DiagnosticsStore.SessionRecord?>(null) }
     var previewFile by remember { mutableStateOf<File?>(null) }
@@ -145,6 +160,16 @@ fun LogManagerScreen(model: LibraryViewModel) {
     var category by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
+    val preferences = remember { PreferenceManager.getDefaultSharedPreferences(context) }
+    var channels by remember {
+        mutableStateOf(preferences.getString("wine_debug_channels", OrionPaths.DEFAULT_WINE_DEBUG_CHANNELS).orEmpty().split(',').filter { it.isNotBlank() })
+    }
+    var choosing by remember { mutableStateOf(false) }
+
+    fun keepChannels(next: List<String>) {
+        channels = next
+        preferences.edit().putString("wine_debug_channels", next.joinToString(",")).apply()
+    }
 
     LaunchedEffect(revision, model.storageRevision) {
         val loadedSessions = withContext(Dispatchers.IO) { DiagnosticsStore.listSessions(context) }
@@ -156,6 +181,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
         }
         sessions = loadedSessions
         logFiles = loadedFiles
+        filesLoaded = true
         if (selectedId != null && loadedSessions.none { it.id == selectedId }) {
             selectedId = null
         }
@@ -167,17 +193,19 @@ fun LogManagerScreen(model: LibraryViewModel) {
     val selectedGame = remember(availableGames, selectedGameId) {
         availableGames.firstOrNull { it.id == selectedGameId }
     }
-    val gameSetupState by produceState<GameSetupLoaded?>(null, selectedGame?.id, model.revision) {
-        val game = selectedGame
-        value = if (game == null) null else withContext(Dispatchers.IO) {
+    LaunchedEffect(selectedGame?.id, model.revision) {
+        val game = selectedGame ?: return@LaunchedEffect
+        val id = game.id
+        val cached = savedSetups[id]
+        if (cached != null && setupState?.first != id) setupState = id to cached
+        val loaded = withContext(Dispatchers.IO) {
             val setup = model.library.setup(game.containerId, game) ?: return@withContext null
             GameSetupLoaded(setup, SetupChoices(context, setup.arm64ec))
         }
-    }
-    val gameEditor = remember(gameSetupState) {
-        gameSetupState?.let { ready ->
-            SetupEditor(ready.setup, ready.choices) { setup, changes -> model.saveSetup(setup, changes) }
-        }
+        if (selectedGame?.id != id) return@LaunchedEffect
+        setupState = id to loaded
+        setupCheckedFor = setupCheckedFor + id
+        if (loaded != null) savedSetups = savedSetups + (id to loaded)
     }
 
     fun shareZip(sessionId: String? = null) {
@@ -207,9 +235,16 @@ fun LogManagerScreen(model: LibraryViewModel) {
     }
 
     LaunchedEffect(selected?.id) {
-        selectedInput = selected?.let { withContext(Dispatchers.IO) { DiagnosticsStore.loadInput(it) } }
+        val id = selected?.id
         category = 0
         query = ""
+        if (id == null) { selectedInput = null; inputFor = null; return@LaunchedEffect }
+        inputFor = id
+        selectedInput = savedInputs[id]
+        val loaded = withContext(Dispatchers.IO) { DiagnosticsStore.loadInput(selected) }
+        if (selected?.id != id) return@LaunchedEffect
+        selectedInput = loaded
+        savedInputs = savedInputs + (id to loaded)
     }
 
     LaunchedEffect(previewFile) {
@@ -221,21 +256,29 @@ fun LogManagerScreen(model: LibraryViewModel) {
         if (selected != null) selectedId = null else selectedGameId = null
     }
 
-    val list = rememberLazyListState()
-    val gameList = rememberLazyListState()
-    val detailList = rememberLazyListState()
-    val screen = LocalScreenful.current
-    val safe = WindowInsets.safeDrawing.asPaddingValues()
-    val direction = LocalLayoutDirection.current
-    val page = PaddingValues(
-        start = safe.calculateStartPadding(direction) + screen.gutter,
-        end = safe.calculateEndPadding(direction) + screen.gutter,
-        top = safe.calculateTopPadding() + 10.dp,
-        bottom = safe.calculateBottomPadding() + 16.dp,
-    )
-    val wide = Modifier.widthIn(max = 680.dp)
-
-    if (selected == null && selectedGame == null) {
+    val pageState = rememberSaveableStateHolder()
+    val target = LogPage(selectedId, selectedGameId)
+    AnimatedContent(
+        targetState = target,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            fun depth(p: LogPage) = when {
+                p.sessionId != null -> 2
+                p.gameId != null -> 1
+                else -> 0
+            }
+            if (depth(targetState) > depth(initialState)) forward() else backward()
+        },
+        label = "logmanager",
+    ) { view ->
+        pageState.SaveableStateProvider("${view.gameId ?: ""}:${view.sessionId ?: ""}") {
+            val list = rememberLazyListState()
+            val gameList = rememberLazyListState()
+            val detailList = rememberLazyListState()
+            val session = view.sessionId?.let { id -> sessions?.firstOrNull { it.id == id } }
+            val game = view.gameId?.let { id -> availableGames.firstOrNull { it.id == id } }
+            when {
+                session == null && game == null -> {
         PinnedPage(
             page,
             scrolled = { list.canScrollBackward },
@@ -290,10 +333,19 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
+                    SettingsGroup("Troubleshooting", wide) {
+                        Kept("enable_wine_debug", false, "Wine log", Icons.Terminal, "Slows games down and can show file names; turn on only to look into a problem")
+                        SettingRow("Wine log channels", value = channels.joinToString(", ").ifEmpty { "None" }, icon = Icons.Lines, variable = "WINEDEBUG", onClick = { choosing = true })
+                        Kept("enable_box64_logs", false, "Box64 log", Icons.Terminal)
+                    }
+                }
+
+                item {
                     SettingsGroup("Available games", wide) {
                         when {
                             model.games == null -> {
-                                SettingRow("Loading games...", icon = Icons.Clock, trailing = {})
+                                LoadingRow("Loading games...", icon = Icons.Clock)
+                                repeat(2) { SkeletonRow() }
                             }
                             availableGames.isEmpty() -> {
                                 SettingRow(
@@ -330,7 +382,8 @@ fun LogManagerScreen(model: LibraryViewModel) {
                     SettingsGroup("Recorded sessions", wide) {
                         when {
                             listData == null -> {
-                                SettingRow("Loading sessions...", icon = Icons.Clock, trailing = {})
+                                LoadingRow("Loading sessions...", icon = Icons.Clock)
+                                repeat(2) { SkeletonRow() }
                             }
                             listData.isEmpty() -> {
                                 SettingRow(
@@ -366,7 +419,10 @@ fun LogManagerScreen(model: LibraryViewModel) {
 
                 item {
                     SettingsGroup("Files in logs folder", wide) {
-                        if (logFiles.isEmpty()) {
+                        if (!filesLoaded) {
+                            LoadingRow("Looking through Orion logs...", icon = Icons.Folder)
+                            repeat(2) { SkeletonRow() }
+                        } else if (logFiles.isEmpty()) {
                             SettingRow(
                                 "No files in Orion logs folder",
                                 detail = "Component logs and saved .md reports appear here.",
@@ -394,23 +450,28 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
             }
         }
-    } else if (selected == null && selectedGame != null) {
-        val gameSessions = remember(sessions, selectedGame) {
-            sessions.orEmpty().filter { sessionMatchesGame(it, selectedGame) }
+}
+                session == null && game != null -> {
+        val gameSessions = remember(sessions, game) {
+            sessions.orEmpty().filter { sessionMatchesGame(it, game) }
+        }
+        val readySetup = setupState?.takeIf { it.first == game.id }?.second
+        val gameEditor = remember(readySetup) {
+            readySetup?.let { ready -> SetupEditor(ready.setup, ready.choices) { setup, changes -> model.saveSetup(setup, changes) } }
         }
         PinnedPage(
             page,
             scrolled = { gameList.canScrollBackward },
             header = {
                 ScreenTitle(
-                    selectedGame.name,
-                    subtitle = "${selectedGame.containerName} · Game log settings & captured sessions",
+                    game.name,
+                    subtitle = "${game.containerName} · Game log settings & captured sessions",
                     modifier = wide,
                     onBack = { selectedGameId = null },
                     actions = {
                         RoundButton(Icons.Move, "Share all logs (.zip)", onClick = { shareZip(null) })
                         RoundButton(Icons.Gear, "Full game settings", onClick = {
-                            model.open(Screen.Configure(selectedGame.containerId, selectedGame.id, "LOGS"))
+                            model.open(Screen.Configure(game.containerId, game.id, "LOGS"))
                         })
                     },
                 )
@@ -425,9 +486,14 @@ fun LogManagerScreen(model: LibraryViewModel) {
             ) {
                 item {
                     val ed = gameEditor
-                    if (ed == null) {
+                    if (ed == null && game.id in setupCheckedFor) {
                         SettingsGroup("Game log settings", wide) {
-                            SettingRow("Loading game settings...", icon = Icons.Clock, trailing = {})
+                            SettingRow("This game has no saved setup yet", detail = "Configure it from the game's page first", icon = Icons.About)
+                        }
+                    } else if (ed == null) {
+                        SettingsGroup("Game log settings", wide) {
+                            LoadingRow("Loading game settings...", icon = Icons.Clock)
+                            repeat(2) { SkeletonRow() }
                         }
                     } else {
                         Column(wide, verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -437,11 +503,11 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Sessions for ${selectedGame.name}", wide) {
+                    SettingsGroup("Sessions for ${game.name}", wide) {
                         if (gameSessions.isEmpty()) {
                             SettingRow(
                                 "No recorded sessions for this game yet",
-                                detail = "Launch ${selectedGame.name} to capture its crashes, errors, and logs here.",
+                                detail = "Launch ${game.name} to capture its crashes, errors, and logs here.",
                                 icon = Icons.Log,
                                 trailing = {},
                             )
@@ -475,7 +541,10 @@ fun LogManagerScreen(model: LibraryViewModel) {
             }
         }
         gameEditor?.dialog?.invoke()
-    } else if (selected != null) {
+        }
+                else -> {
+                    val selected = session!!
+
         val input = selectedInput
         val filteredLines = remember(input, category, query) {
             if (input == null) emptyList()
@@ -637,7 +706,8 @@ fun LogManagerScreen(model: LibraryViewModel) {
                             Segmented(LOG_CATEGORIES, category) { category = it }
                             GlassField(query, { query = it }, "Filter log lines...", icon = Icons.Find)
                             if (input == null) {
-                                RawText("Loading log output...", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+                                LoadingRow("Loading log output...", icon = Icons.Lines)
+                                repeat(2) { SkeletonRow() }
                             } else if (filteredLines.isEmpty()) {
                                 RawText("No captured log lines match this filter.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
                             } else {
@@ -666,6 +736,32 @@ fun LogManagerScreen(model: LibraryViewModel) {
                     item {
                         RawText(msg, Modifier.padding(horizontal = 8.dp), color = InkSoft, style = MaterialTheme.typography.bodySmall)
                     }
+                }
+            }
+        }
+                }
+            }
+        }
+    }
+
+    if (choosing) {
+        val all = remember {
+            runCatching { ArrayUtils.toStringArray(JSONArray(FileUtils.readString(context, "wine_debug_channels.json"))).toList() }.getOrDefault(emptyList())
+        }
+        var term by remember { mutableStateOf("") }
+        // the chosen ones lead the list; their places are settled when it opens, so that no line moves under the finger
+        val ordered = remember { channels.sorted() + all.filter { it !in channels } }
+        val found = remember(term) { ordered.filter { it.contains(term.trim(), ignoreCase = true) } }
+        GlassDialog("Wine log channels", { choosing = false }, scrolls = false) {
+            GlassField(term, { term = it }, "Search", icon = Icons.Search)
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                if (term.isBlank()) item {
+                    SettingRow("Usual channels", detail = OrionPaths.DEFAULT_WINE_DEBUG_CHANNELS.replace(",", ", "), icon = Icons.Sync, onClick = { keepChannels(OrionPaths.DEFAULT_WINE_DEBUG_CHANNELS.split(',')) })
+                }
+                items(found, key = { it }) { channel ->
+                    val on = channel in channels
+                    SettingRow(channel, onClick = { keepChannels(if (on) channels - channel else channels + channel) }, trailing = { Tick(on) })
                 }
             }
         }

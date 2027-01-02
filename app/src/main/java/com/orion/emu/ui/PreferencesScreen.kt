@@ -1,7 +1,6 @@
 package com.orion.emu.ui
 
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,8 +37,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.preference.PreferenceManager
 import com.orion.emu.XrActivity
-import com.orion.emu.core.ArrayUtils
-import com.orion.emu.core.FileUtils
 import com.orion.emu.core.OrionPaths
 import com.orion.emu.library.StorageVolumes
 import com.orion.emu.library.Emulator
@@ -47,12 +44,11 @@ import com.orion.emu.library.OrionFolder
 import com.orion.emu.midi.MidiManager
 import com.orion.emu.widget.RecordingSettings
 import com.orion.emu.xenvironment.components.MicrophoneComponent
-import org.json.JSONArray
 import kotlin.math.roundToInt
 
 /** A switch of Orion's own, kept the moment it is turned. */
 @Composable
-private fun Kept(key: String, otherwise: Boolean, title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, detail: String? = null) {
+internal fun Kept(key: String, otherwise: Boolean, title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, detail: String? = null) {
     val context = LocalContext.current
     val preferences = remember { PreferenceManager.getDefaultSharedPreferences(context) }
     var on by remember { mutableStateOf(preferences.getBoolean(key, otherwise)) }
@@ -90,21 +86,12 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
     val preferences = remember { PreferenceManager.getDefaultSharedPreferences(context) }
     val folder = remember { OrionFolder(context) }
     var speed by remember { mutableFloatStateOf(preferences.getFloat("cursor_speed", 1f)) }
-    var channels by remember {
-        mutableStateOf(preferences.getString("wine_debug_channels", OrionPaths.DEFAULT_WINE_DEBUG_CHANNELS).orEmpty().split(',').filter { it.isNotBlank() })
-    }
-    var choosing by remember { mutableStateOf(false) }
     var languages by remember { mutableStateOf(false) }
     var reinstall by remember { mutableStateOf(false) }
     var path by remember { mutableStateOf(folder.path()) }
     var fontRevision by remember { mutableIntStateOf(0) }
     var removingFont by remember { mutableStateOf<String?>(null) }
     val fonts = remember(fontRevision, model.packageRevision) { MidiManager.getSoundFontDir(context).listFiles().orEmpty().map { it.name }.sorted() }
-
-    fun keepChannels(next: List<String>) {
-        channels = next
-        preferences.edit().putString("wine_debug_channels", next.joinToString(",")).apply()
-    }
 
     val list = rememberLazyListState()
     val screen = LocalScreenful.current
@@ -253,9 +240,6 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
             }
             item {
                 SettingsGroup("Troubleshooting", wide) {
-                    Kept("enable_wine_debug", false, "Wine log", Icons.Terminal, "Slows games down and can show file names; turn on only to look into a problem")
-                    SettingRow("Wine log channels", value = channels.joinToString(", ").ifEmpty { "None" }, icon = Icons.Lines, variable = "WINEDEBUG", onClick = { choosing = true })
-                    Kept("enable_box64_logs", false, "Box64 log", Icons.Terminal)
                     SettingRow("Reinstall system files", detail = "Unpacks Orion's Linux files again", icon = Icons.Sync, onClick = { reinstall = true })
                 }
             }
@@ -276,28 +260,6 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             },
         ) {
-        }
-    }
-    if (choosing) {
-        val all = remember {
-            runCatching { ArrayUtils.toStringArray(JSONArray(FileUtils.readString(context, "wine_debug_channels.json"))).toList() }.getOrDefault(emptyList())
-        }
-        var term by remember { mutableStateOf("") }
-        // the chosen ones lead the list; their places are settled when it opens, so that no line moves under the finger
-        val ordered = remember { channels.sorted() + all.filter { it !in channels } }
-        val found = remember(term) { ordered.filter { it.contains(term.trim(), ignoreCase = true) } }
-        GlassDialog("Wine log channels", { choosing = false }, scrolls = false) {
-            GlassField(term, { term = it }, "Search", icon = Icons.Search)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                if (term.isBlank()) item {
-                    SettingRow("Usual channels", detail = OrionPaths.DEFAULT_WINE_DEBUG_CHANNELS.replace(",", ", "), icon = Icons.Sync, onClick = { keepChannels(OrionPaths.DEFAULT_WINE_DEBUG_CHANNELS.split(',')) })
-                }
-                items(found, key = { it }) { channel ->
-                    val on = channel in channels
-                    SettingRow(channel, onClick = { keepChannels(if (on) channels - channel else channels + channel) }, trailing = { Tick(on) })
-                }
-            }
         }
     }
     if (languages) GlassDialog("Language", { languages = false }) {

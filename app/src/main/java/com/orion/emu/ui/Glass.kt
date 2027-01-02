@@ -64,7 +64,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import kotlinx.coroutines.Job
@@ -105,6 +107,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.orion.emu.i18n.Text
@@ -346,6 +349,7 @@ private fun sunk(source: MutableInteractionSource): Boolean {
 private const val REST_MS = 90L
 
 /** Sinks a little under the finger and springs back; ringed in amber while a gamepad or keyboard is on it. */
+@OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pressable(
     enabled: Boolean = true, scale: Float = 0.965f, role: Role = Role.Button,
     /** Given by one who wants to watch the presses too. */
@@ -354,6 +358,8 @@ fun Modifier.pressable(
     ring: Color = Amber,
     /** What it feels and sounds like; a switch plays its own, because what it plays depends on which way it goes. */
     cue: Feel.Cue? = when (role) { Role.Switch -> null; Role.Tab -> Feel.Cue.SELECT; else -> Feel.Cue.TAP },
+    /** A second action on a long press, such as a file's menu. */
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val view = LocalView.current
@@ -362,17 +368,26 @@ fun Modifier.pressable(
     val down = sunk(source)
     val size by animateFloatAsState(if (down) scale else 1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "press")
     val focused by source.collectIsFocusedAsState()
-    drawWithContent {
+    val tap = {
+        cue?.let { Feel.play(view, it) }
+        onClick()
+    }
+    val press = drawWithContent {
         drawContent()
         // a finger never leaves focus behind, so this shows only when the keys move around
         if (focused) drawRoundRect(ring, style = Stroke(2.dp.toPx()), cornerRadius = CornerRadius(minOf(18.dp.toPx(), this.size.height / 2)))
     }.graphicsLayer {
         scaleX = size
         scaleY = size
-    }.clickable(source, indication = null, enabled = enabled, role = role) {
-        cue?.let { Feel.play(view, it) }
-        onClick()
     }
+    if (onLongClick != null) press.combinedClickable(
+        interactionSource = source, indication = null, enabled = enabled, role = role,
+        onLongClick = {
+            cue?.let { Feel.play(view, it) }
+            onLongClick()
+        },
+        onClick = tap,
+    ) else press.clickable(source, indication = null, enabled = enabled, role = role, onClick = tap)
 }
 
 /**
@@ -565,12 +580,17 @@ fun SettingRow(
     iconLit: Boolean = false,
     /** Keeps a trailing switch focusable even though the row itself is clickable. */
     focusToggleAtTrailing: Boolean = false,
+    /** A second action on a long press, with the same focus and feel as a tap. */
+    onLongClick: (() -> Unit)? = null,
 ) {
     val tight = LocalInDialog.current
     val pad = LocalPadScope.current
     val open = onClick?.let { go -> { pad?.memory?.value = title; go() } }
+    val hold = onLongClick?.let { go -> { pad?.memory?.value = title; go() } }
+    val pressable = open != null || hold != null
     Row(
-        modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.alpha(0.45f)).then(if (open != null) Modifier.padReturn(title).pressable(scale = 0.985f, onClick = open) else Modifier)
+        modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.alpha(0.45f))
+            .then(if (pressable) Modifier.padReturn(title).pressable(scale = 0.985f, onClick = open ?: {}, onLongClick = hold) else Modifier)
             .heightIn(min = if (tight) 42.dp else 50.dp).padding(horizontal = if (tight) 8.dp else 12.dp, vertical = if (tight) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -592,6 +612,32 @@ fun SettingRow(
             CompositionLocalProvider(LocalToggleFocusable provides (onClick == null || focusToggleAtTrailing)) { trailing() }
         } else if (onClick != null) {
             Icon(Icons.Forward, null, Modifier.size(18.dp), tint = InkFaint)
+        }
+    }
+}
+
+/** A quiet loading line in the same shape as [SettingRow]: the page keeps its structure while data arrives. */
+@Composable
+fun LoadingRow(text: String, modifier: Modifier = Modifier, icon: ImageVector = Icons.Sync) {
+    SettingRow(
+        text, modifier, icon = icon,
+        trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) },
+    )
+}
+
+/** A calm placeholder line the shape of [SettingRow]: shown while a list loads, so the page keeps its structure. */
+@Composable
+fun SkeletonRow(modifier: Modifier = Modifier) {
+    val tone = MaterialTheme.colorScheme.surfaceContainerHighest
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tone))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.fillMaxWidth(0.52f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(tone))
+            Box(Modifier.fillMaxWidth(0.30f).height(9.dp).clip(RoundedCornerShape(5.dp)).background(tone))
         }
     }
 }

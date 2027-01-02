@@ -299,32 +299,46 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
     if (!theme.pillEnabled) {
         val view = LocalView.current
         val choose = { i: Int -> if (i != selected) Feel.play(view, Feel.Cue.SELECT); onTab(i) }
+        val addGame = { Feel.play(view, Feel.Cue.TAP); onAdd() }
+        // the standard Material 3 dock hands focus off to the page and back just like the pill one
+        val focus = Modifier.onFocusChanged { Pad.dockFocus = it.hasFocus }.focusGroup()
         if (landscape) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxHeight()) {
+            NavigationRail(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxHeight().then(focus),
+            ) {
                 NavigationRailItem(
-                    selected = false, onClick = onAdd,
+                    selected = false, onClick = addGame,
+                    modifier = Modifier.padFocus(cornerRadius = 16.dp),
                     icon = { Icon(Icons.Plus, "Add a game", Modifier.size(24.dp)) },
                     label = { Text("Add") },
                 )
                 items.forEachIndexed { i, (icon, label) ->
                     NavigationRailItem(
                         selected = i == selected, onClick = { choose(i) },
+                        modifier = Modifier.padFocus(cornerRadius = 16.dp),
                         icon = { Icon(icon, label, Modifier.size(24.dp)) },
                         label = { Text(label) },
                     )
                 }
             }
         } else {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
+                modifier = focus,
+            ) {
                 items.forEachIndexed { i, (icon, label) ->
                     NavigationBarItem(
                         selected = i == selected, onClick = { choose(i) },
+                        modifier = Modifier.padFocus(cornerRadius = 16.dp),
                         icon = { Icon(icon, label, Modifier.size(24.dp)) },
                         label = { Text(label) },
                     )
                 }
                 NavigationBarItem(
-                    selected = false, onClick = onAdd,
+                    selected = false, onClick = addGame,
+                    modifier = Modifier.padFocus(cornerRadius = 16.dp),
                     icon = { Icon(Icons.Plus, "Add a game", Modifier.size(24.dp)) },
                     label = { Text("Add") },
                 )
