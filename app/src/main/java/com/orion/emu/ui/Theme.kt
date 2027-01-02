@@ -650,7 +650,7 @@ private fun SliderRow(
             Text(title, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             Text(display, color = InkSoft, style = MaterialTheme.typography.bodyMedium)
         }
-        GlassSlider(value, onChange, Modifier.fillMaxWidth(), range)
+        GlassSlider(value, onChange, Modifier.fillMaxWidth(), range, enabled = enabled)
     }
 }
 

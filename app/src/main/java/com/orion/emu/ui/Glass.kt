@@ -977,19 +977,22 @@ fun GlassSlider(
     modifier: Modifier = Modifier,
     range: ClosedFloatingPointRange<Float> = 0f..1f,
     onDone: (() -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     // while a finger (or key) is driving the thumb, the slider shows the local drag value: a controlled
     // Slider whose parent updates it mid-drag can snap back to the start value when its modifier chain
     // or parent recomposes (the card-opacity slider visibly reset around the middle of its travel)
     var dragValue by remember { mutableStateOf<Float?>(null) }
-    val shown = dragValue ?: value
+    val shown = if (enabled) dragValue ?: value else value
     val part = ((shown - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
     var held by remember { mutableStateOf(false) }
     val currentValue by rememberUpdatedState(shown)
     val currentChange by rememberUpdatedState(onChange)
     val currentDone by rememberUpdatedState(onDone)
+    val currentEnabled by rememberUpdatedState(enabled)
     val keys = remember {
         Modifier.onFocusChanged { held = it.hasFocus }.onPreviewKeyEvent {
+            if (!currentEnabled) return@onPreviewKeyEvent false
             val way = when (it.key) {
                 Key.DirectionLeft -> -1
                 Key.DirectionRight -> 1
@@ -1006,15 +1009,15 @@ fun GlassSlider(
             true
         }
     }
-    val ring = if (held && Pad.active) Modifier.border(2.dp, Amber, CircleShape) else Modifier
+    val ring = if (enabled && held && Pad.active) Modifier.border(2.dp, Amber, CircleShape) else Modifier
     if (LocalTheme.current.material3) {
         Slider(
-            shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(40.dp), valueRange = range,
+            shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(40.dp), enabled = enabled, valueRange = range,
             onValueChangeFinished = { dragValue = null; onDone?.invoke() },
         )
     } else {
         Slider(
-            shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(32.dp), valueRange = range,
+            shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(32.dp), enabled = enabled, valueRange = range,
             onValueChangeFinished = { dragValue = null; onDone?.invoke() },
             thumb = { Box(Modifier.size(20.dp).shadow(4.dp, CircleShape).clip(CircleShape).background(Color.White)) },
             track = {
