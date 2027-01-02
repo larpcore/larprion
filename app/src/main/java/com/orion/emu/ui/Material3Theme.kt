@@ -196,9 +196,11 @@ private fun buildScheme(
     )
 }
 
-fun material3IsDark(config: ThemeConfig, systemDark: Boolean): Boolean = when (config.material3Mode) {
-    "Light" -> false
-    "Dark", "Amoled" -> true
+fun isAmoledMode(mode: String): Boolean = mode.equals("AMOLED", ignoreCase = true)
+
+fun material3IsDark(config: ThemeConfig, systemDark: Boolean): Boolean = when {
+    config.material3Mode == "Light" -> false
+    config.material3Mode == "Dark" || isAmoledMode(config.material3Mode) -> true
     else -> systemDark
 }
 
@@ -212,7 +214,7 @@ fun resolveTheme(config: ThemeConfig, systemDark: Boolean): ResolvedTheme {
         if (!config.material3AutoBackground) config.material3Background.toInt() else null,
         if (!config.material3AutoCards) config.material3Card.toInt() else null,
     )
-    if (config.material3Mode == "Amoled") {
+    if (isAmoledMode(config.material3Mode)) {
         // AMOLED keeps Material 3's tonal accents but turns the base canvas and cards true black.
         val black = Color(0xFF000000)
         scheme = scheme.copy(
@@ -239,8 +241,8 @@ fun resolveTheme(config: ThemeConfig, systemDark: Boolean): ResolvedTheme {
         // Carry the chosen surface override directly as the app palette's background/card too, so every
         // screen that reads ThemeConfig.backgroundColor (background layer, window, launch/editor screens)
         // follows the same colour as the Material 3 scheme.
-        background = if (config.material3Mode == "Amoled") argbOf(Color.Black) else if (!config.material3AutoBackground) config.material3Background else argbOf(scheme.surface),
-        card = if (config.material3Mode == "Amoled") argbOf(scheme.surfaceContainerLow) else if (!config.material3AutoCards) config.material3Card else argbOf(scheme.surfaceContainerHigh),
+        background = if (isAmoledMode(config.material3Mode)) argbOf(Color.Black) else if (!config.material3AutoBackground) config.material3Background else argbOf(scheme.surface),
+        card = if (isAmoledMode(config.material3Mode)) argbOf(scheme.surfaceContainerLow) else if (!config.material3AutoCards) config.material3Card else argbOf(scheme.surfaceContainerHigh),
         headingColor = if (config.customHeadingColor) config.headingColor else argbOf(scheme.onSurface),
     )
     return ResolvedTheme(mapped, scheme, dark)

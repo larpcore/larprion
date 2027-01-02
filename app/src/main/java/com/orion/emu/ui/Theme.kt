@@ -533,7 +533,13 @@ object ThemeStore {
             customTextColor = bool("customTextColor", d.customTextColor), textColor = long("textColor", d.textColor),
             customHeadingColor = bool("customHeadingColor", d.customHeadingColor), headingColor = long("headingColor", d.headingColor),
             material3Seed = seed,
-            material3Mode = o.optString("material3Mode", d.material3Mode).takeIf { it == "System" || it == "Light" || it == "Dark" || it == "Amoled" } ?: d.material3Mode,
+            material3Mode = o.optString("material3Mode", d.material3Mode).let { mode ->
+                when {
+                    mode.equals("Amoled", true) || mode.equals("AMOLED", true) -> "AMOLED"
+                    mode == "System" || mode == "Light" || mode == "Dark" -> mode
+                    else -> d.material3Mode
+                }
+            },
             material3Style = o.optString("material3Style", d.material3Style).takeIf { it in Material3PaletteStyles } ?: d.material3Style,
             material3AutoBackground = autoBackground,
             material3Background = background,
@@ -1109,7 +1115,17 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                         Spacer(Modifier.height(8.dp))
                         val modes = listOf("System", "Light", "Dark", "AMOLED")
                         Segmented(modes, modes.indexOf(config.material3Mode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                            patch { cfg -> cfg.copy(material3Mode = modes[index]) }
+                            val mode = modes[index]
+                            patch { cfg ->
+                                val changed = cfg.material3Mode != mode
+                                cfg.copy(
+                                    material3Mode = mode,
+                                    // Appearance controls the base surfaces, so custom surface overrides step aside
+                                    // when the mode actually changes; their chosen colours are still remembered.
+                                    material3AutoBackground = if (changed) true else cfg.material3AutoBackground,
+                                    material3AutoCards = if (changed) true else cfg.material3AutoCards,
+                                )
+                            }
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
