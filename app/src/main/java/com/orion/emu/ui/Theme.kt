@@ -319,8 +319,9 @@ object ThemeStore {
         loaded = false
         config = ThemeConfig()
         init(context)
-        active = resolveTheme(config, systemDarkOf(context)).config
-        applyThemeColors(active)
+        val resolved = resolveTheme(config, systemDarkOf(context))
+        active = resolved.config
+        applyThemeColors(active, resolved.material3)
     }
 
     fun init(context: Context) {
