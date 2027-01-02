@@ -739,7 +739,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                     ) {
                         if (folder == null) {
                             item(key = "places") {
-                                SettingsGroup("Places", wide) {
+                                SettingsGroup("Places", wide.animateItem()) {
                                     for (place in locations) {
                                         SettingRow(
                                             place.label,
@@ -754,7 +754,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                             }
                         } else {
                             item(key = "toolbar") {
-                                SettingsGroup(folder.path, wide) {
+                                SettingsGroup(folder.path, wide.animateItem()) {
                                     if (parent != null) {
                                         SettingRow("Parent folder", icon = Icons.Up, detail = parent.path, onClick = { go(parent) })
                                     }
@@ -766,7 +766,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                             }
                             clip?.let { task ->
                                 item(key = "clipboard") {
-                                    SettingsGroup("Clipboard", wide) {
+                                    SettingsGroup("Clipboard", wide.animateItem()) {
                                         SettingRow(
                                             if (task.files.size == 1) task.files[0].name else "${task.files.size} items",
                                             icon = if (task.cut) Icons.Move else Icons.Copy,
@@ -778,7 +778,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                             }
                             if (selectedFiles.isNotEmpty()) {
                                 item(key = "selection") {
-                                    SettingsGroup("${selectedFiles.size} selected", wide) {
+                                    SettingsGroup("${selectedFiles.size} selected", wide.animateItem()) {
                                         SettingRow("Copy", icon = Icons.Copy, detail = "Pick another folder and paste", onClick = {
                                             clip = Clip(selectedFiles, false)
                                             selected = emptyMap()
@@ -798,7 +798,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                                 }
                             }
                             item(key = "summary") {
-                                SettingsGroup(null, wide) {
+                                SettingsGroup(null, wide.animateItem()) {
                                     when {
                                         loadFailure != null -> SettingRow("Could not read this folder", icon = Icons.Block, detail = loadFailure.message ?: "Permission may be needed")
                                         loading -> {

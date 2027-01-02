@@ -62,7 +62,7 @@ fun PresetsScreen(model: LibraryViewModel, host: Host, emulator: Emulator) {
             for ((title, custom) in listOf("Yours" to true, "Built in" to false)) {
                 val group = all.filter { it.custom == custom }
                 if (group.isNotEmpty()) item {
-                    SettingsGroup(title, wide) {
+                    SettingsGroup(title, wide.animateItem()) {
                         group.forEach { preset ->
                             SettingRow(
                                 preset.name, detail = if (preset.id == usual) "New containers start with this" else null,
@@ -74,7 +74,7 @@ fun PresetsScreen(model: LibraryViewModel, host: Host, emulator: Emulator) {
                 }
             }
             item {
-                SettingsGroup(null, wide) {
+                SettingsGroup(null, wide.animateItem()) {
                     SettingRow("New preset", detail = "Starts as a copy of the one new containers get", icon = Icons.Add, onClick = {
                         val id = presets.save(emulator, null, presets.freeName(emulator, "My preset"), presets.values(emulator, usual))
                         model.presetsChanged()
@@ -124,10 +124,10 @@ fun PresetScreen(model: LibraryViewModel, emulator: Emulator, id: String) {
     ) { inner ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             if (!preset.custom) item {
-                SettingsGroup(null, wide) { SettingRow("Built in", detail = "Make a copy to change these", icon = Icons.Copy, onClick = { copy() }) }
+                SettingsGroup(null, wide.animateItem()) { SettingRow("Built in", detail = "Make a copy to change these", icon = Icons.Copy, onClick = { copy() }) }
             }
             item {
-                SettingsGroup(null, wide) {
+                SettingsGroup(null, wide.animateItem()) {
                     settings.forEach { setting ->
                         val value = values[setting.name] ?: setting.default
                         val title = setting.title

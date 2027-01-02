@@ -314,7 +314,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 item {
-                    SettingsGroup("Capture & export", wide) {
+                    SettingsGroup("Capture & export", wide.animateItem()) {
                         SettingRow(
                             "Debug capture for next launch",
                             detail = "Enables Wine error, DXVK, VKD3D, wrapper, PulseAudio info, DirectAudio, and Box64 crash logs for your next run only.",
@@ -343,7 +343,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Troubleshooting", wide) {
+                    SettingsGroup("Troubleshooting", wide.animateItem()) {
                         Kept("enable_wine_debug", false, "Wine log", Icons.Terminal, "Slows games down and can show file names; turn on only to look into a problem")
                         SettingRow("Wine log channels", value = channels.joinToString(", ").ifEmpty { "None" }, icon = Icons.Lines, variable = "WINEDEBUG", onClick = { choosing = true })
                         Kept("enable_box64_logs", false, "Box64 log", Icons.Terminal)
@@ -351,7 +351,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Available games", wide) {
+                    SettingsGroup("Available games", wide.animateItem()) {
                         when {
                             model.games == null -> {
                                 LoadingRow("Loading games...", icon = Icons.Clock)
@@ -389,7 +389,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
 
                 item {
                     val listData = sessions
-                    SettingsGroup("Recorded sessions", wide) {
+                    SettingsGroup("Recorded sessions", wide.animateItem()) {
                         when {
                             listData == null -> {
                                 LoadingRow("Loading sessions...", icon = Icons.Clock)
@@ -428,7 +428,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Files in logs folder", wide) {
+                    SettingsGroup("Files in logs folder", wide.animateItem()) {
                         if (!filesLoaded) {
                             LoadingRow("Looking through Orion logs...", icon = Icons.Folder)
                             repeat(2) { SkeletonRow() }
@@ -497,11 +497,11 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 item {
                     val ed = gameEditor
                     if (ed == null && game.id in setupCheckedFor) {
-                        SettingsGroup("Game log settings", wide) {
+                        SettingsGroup("Game log settings", wide.animateItem()) {
                             SettingRow("This game has no saved setup yet", detail = "Configure it from the game's page first", icon = Icons.About)
                         }
                     } else if (ed == null) {
-                        SettingsGroup("Game log settings", wide) {
+                        SettingsGroup("Game log settings", wide.animateItem()) {
                             LoadingRow("Loading game settings...", icon = Icons.Clock)
                             repeat(2) { SkeletonRow() }
                         }
@@ -513,7 +513,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Sessions for ${game.name}", wide) {
+                    SettingsGroup("Sessions for ${game.name}", wide.animateItem()) {
                         if (gameSessions.isEmpty()) {
                             SettingRow(
                                 "No recorded sessions for this game yet",
@@ -665,7 +665,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Detected feature issues", wide) {
+                    SettingsGroup("Detected feature issues", wide.animateItem()) {
                         if (selected.analysis.issues.isEmpty()) {
                             SettingRow(
                                 "No errors matched",
@@ -696,7 +696,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
 
                 if (selected.features.isNotEmpty()) {
                     item {
-                        SettingsGroup("Active features & settings", wide) {
+                        SettingsGroup("Active features & settings", wide.animateItem()) {
                             selected.features.forEach { (key, value) ->
                                 if (value.isNotBlank()) {
                                     SettingRow(
@@ -711,7 +711,7 @@ fun LogManagerScreen(model: LibraryViewModel) {
                 }
 
                 item {
-                    SettingsGroup("Captured log tail", wide) {
+                    SettingsGroup("Captured log tail", wide.animateItem()) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Segmented(LOG_CATEGORIES, category) { category = it }
                             GlassField(query, { query = it }, "Filter log lines...", icon = Icons.Find)

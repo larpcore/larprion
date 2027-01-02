@@ -1,5 +1,16 @@
 package com.orion.emu.ingame
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -170,15 +181,34 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
             .padding(horizontal = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (page != Page.MAIN) {
-                RoundButton(Icons.Back, "Back", size = 32.dp, onArt = true) { actions.open(page.parent ?: Page.MAIN) }
-                Spacer(Modifier.width(10.dp))
-            } else Spacer(Modifier.width(6.dp))
-            Text(
-                if (page == Page.MAIN) session.sessionTitle else page.title, Modifier.weight(1f),
-                color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedContent(
+                targetState = page != Page.MAIN,
+                transitionSpec = {
+                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = spring(0.82f, Spring.StiffnessMedium))) togetherWith
+                        (fadeOut(tween(100)) + scaleOut(targetScale = 0.8f, animationSpec = tween(110)))
+                },
+                label = "menu_back",
+            ) { nested ->
+                if (nested) {
+                    RoundButton(Icons.Back, "Back", size = 32.dp, onArt = true) { actions.open(page.parent ?: Page.MAIN) }
+                    Spacer(Modifier.width(10.dp))
+                } else Spacer(Modifier.width(6.dp))
+            }
+            AnimatedContent(
+                targetState = if (page == Page.MAIN) session.sessionTitle else page.title,
+                modifier = Modifier.weight(1f),
+                transitionSpec = {
+                    (slideInHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { it / 6 } + fadeIn(tween(170))) togetherWith
+                        (slideOutHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { -it / 8 } + fadeOut(tween(120)))
+                },
+                label = "menu_title",
+            ) { title ->
+                Text(
+                    title, Modifier.fillMaxWidth(),
+                    color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.width(8.dp))
             RoundButton(Icons.Close, "Back to the game", size = 32.dp, onArt = true) { actions.close() }
         }
@@ -189,23 +219,37 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
                 Modifier.weight(1f, fill = false).fillMaxWidth().fadingEnds(scroll).verticalScroll(scroll).padding(vertical = 2.dp).focusRequester(scope.whole).focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                when (page) {
-                    Page.MAIN -> MainPage(session, microphone, actions)
-                    Page.CONTROLS -> ControlsPage(session, actions)
-                    Page.HUD -> HudPage(hud, actions, session.pureDisplayX)
-                    Page.SCREEN -> ScreenPage(session, actions)
-                    Page.COLOUR -> ColourPage(session)
-                    Page.FRAMES -> FramesPage(session)
-                    Page.UPSCALER -> UpscalerPage(session)
-                    Page.POWER -> PowerPage(session)
-                    Page.FRAMEGEN -> FrameGenPage(session)
-                    Page.TASKS -> {
-                        LaunchedEffect(Unit) { session.taskManagerOpen(true) }
-                        DisposableEffect(Unit) { onDispose { session.taskManagerOpen(false) } }
-                        TasksPage(session, actions)
+                AnimatedContent(
+                    targetState = page,
+                    modifier = Modifier.fillMaxWidth(),
+                    transitionSpec = {
+                        val goingBack = targetState.parent == initialState || targetState == Page.MAIN
+                        val travel = if (goingBack) -1 else 1
+                        (slideInHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { travel * it / 9 } + fadeIn(tween(190))) togetherWith
+                            (slideOutHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { -travel * it / 14 } + fadeOut(tween(130)))
+                    },
+                    label = "menu_page",
+                ) { shown ->
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        when (shown) {
+                            Page.MAIN -> MainPage(session, microphone, actions)
+                            Page.CONTROLS -> ControlsPage(session, actions)
+                            Page.HUD -> HudPage(hud, actions, session.pureDisplayX)
+                            Page.SCREEN -> ScreenPage(session, actions)
+                            Page.COLOUR -> ColourPage(session)
+                            Page.FRAMES -> FramesPage(session)
+                            Page.UPSCALER -> UpscalerPage(session)
+                            Page.POWER -> PowerPage(session)
+                            Page.FRAMEGEN -> FrameGenPage(session)
+                            Page.TASKS -> {
+                                LaunchedEffect(Unit) { session.taskManagerOpen(true) }
+                                DisposableEffect(Unit) { onDispose { session.taskManagerOpen(false) } }
+                                TasksPage(session, actions)
+                            }
+                            Page.FRIENDS -> session.friends?.let { FriendsPage(it) }
+                            Page.LOGS -> session.logs?.let { LogsPage(it) }
+                        }
                     }
-                    Page.FRIENDS -> session.friends?.let { FriendsPage(it) }
-                    Page.LOGS -> session.logs?.let { LogsPage(it) }
                 }
                 Spacer(Modifier.height(2.dp))
             }

@@ -55,11 +55,22 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -206,6 +217,80 @@ private fun inter(assets: AssetManager): Typography {
 }
 
 @Composable
+private fun animatedColorScheme(target: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme {
+    val transition = updateTransition(target, label = "theme_scheme")
+    val themeSpec = tween<Color>(360, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+    return target.copy(
+        primary = transition.animateColor(themeSpec, label = "primary") { it.primary }.value,
+        onPrimary = transition.animateColor(themeSpec, label = "onPrimary") { it.onPrimary }.value,
+        primaryContainer = transition.animateColor(themeSpec, label = "primaryContainer") { it.primaryContainer }.value,
+        onPrimaryContainer = transition.animateColor(themeSpec, label = "onPrimaryContainer") { it.onPrimaryContainer }.value,
+        inversePrimary = transition.animateColor(themeSpec, label = "inversePrimary") { it.inversePrimary }.value,
+        secondary = transition.animateColor(themeSpec, label = "secondary") { it.secondary }.value,
+        onSecondary = transition.animateColor(themeSpec, label = "onSecondary") { it.onSecondary }.value,
+        secondaryContainer = transition.animateColor(themeSpec, label = "secondaryContainer") { it.secondaryContainer }.value,
+        onSecondaryContainer = transition.animateColor(themeSpec, label = "onSecondaryContainer") { it.onSecondaryContainer }.value,
+        tertiary = transition.animateColor(themeSpec, label = "tertiary") { it.tertiary }.value,
+        onTertiary = transition.animateColor(themeSpec, label = "onTertiary") { it.onTertiary }.value,
+        tertiaryContainer = transition.animateColor(themeSpec, label = "tertiaryContainer") { it.tertiaryContainer }.value,
+        onTertiaryContainer = transition.animateColor(themeSpec, label = "onTertiaryContainer") { it.onTertiaryContainer }.value,
+        background = transition.animateColor(themeSpec, label = "background") { it.background }.value,
+        onBackground = transition.animateColor(themeSpec, label = "onBackground") { it.onBackground }.value,
+        surface = transition.animateColor(themeSpec, label = "surface") { it.surface }.value,
+        onSurface = transition.animateColor(themeSpec, label = "onSurface") { it.onSurface }.value,
+        surfaceVariant = transition.animateColor(themeSpec, label = "surfaceVariant") { it.surfaceVariant }.value,
+        onSurfaceVariant = transition.animateColor(themeSpec, label = "onSurfaceVariant") { it.onSurfaceVariant }.value,
+        surfaceTint = transition.animateColor(themeSpec, label = "surfaceTint") { it.surfaceTint }.value,
+        inverseSurface = transition.animateColor(themeSpec, label = "inverseSurface") { it.inverseSurface }.value,
+        inverseOnSurface = transition.animateColor(themeSpec, label = "inverseOnSurface") { it.inverseOnSurface }.value,
+        error = transition.animateColor(themeSpec, label = "error") { it.error }.value,
+        onError = transition.animateColor(themeSpec, label = "onError") { it.onError }.value,
+        errorContainer = transition.animateColor(themeSpec, label = "errorContainer") { it.errorContainer }.value,
+        onErrorContainer = transition.animateColor(themeSpec, label = "onErrorContainer") { it.onErrorContainer }.value,
+        outline = transition.animateColor(themeSpec, label = "outline") { it.outline }.value,
+        outlineVariant = transition.animateColor(themeSpec, label = "outlineVariant") { it.outlineVariant }.value,
+        scrim = transition.animateColor(themeSpec, label = "scrim") { it.scrim }.value,
+        surfaceBright = transition.animateColor(themeSpec, label = "surfaceBright") { it.surfaceBright }.value,
+        surfaceDim = transition.animateColor(themeSpec, label = "surfaceDim") { it.surfaceDim }.value,
+        surfaceContainer = transition.animateColor(themeSpec, label = "surfaceContainer") { it.surfaceContainer }.value,
+        surfaceContainerHigh = transition.animateColor(themeSpec, label = "surfaceContainerHigh") { it.surfaceContainerHigh }.value,
+        surfaceContainerHighest = transition.animateColor(themeSpec, label = "surfaceContainerHighest") { it.surfaceContainerHighest }.value,
+        surfaceContainerLow = transition.animateColor(themeSpec, label = "surfaceContainerLow") { it.surfaceContainerLow }.value,
+        surfaceContainerLowest = transition.animateColor(themeSpec, label = "surfaceContainerLowest") { it.surfaceContainerLowest }.value,
+        primaryFixed = transition.animateColor(themeSpec, label = "primaryFixed") { it.primaryFixed }.value,
+        primaryFixedDim = transition.animateColor(themeSpec, label = "primaryFixedDim") { it.primaryFixedDim }.value,
+        onPrimaryFixed = transition.animateColor(themeSpec, label = "onPrimaryFixed") { it.onPrimaryFixed }.value,
+        onPrimaryFixedVariant = transition.animateColor(themeSpec, label = "onPrimaryFixedVariant") { it.onPrimaryFixedVariant }.value,
+        secondaryFixed = transition.animateColor(themeSpec, label = "secondaryFixed") { it.secondaryFixed }.value,
+        secondaryFixedDim = transition.animateColor(themeSpec, label = "secondaryFixedDim") { it.secondaryFixedDim }.value,
+        onSecondaryFixed = transition.animateColor(themeSpec, label = "onSecondaryFixed") { it.onSecondaryFixed }.value,
+        onSecondaryFixedVariant = transition.animateColor(themeSpec, label = "onSecondaryFixedVariant") { it.onSecondaryFixedVariant }.value,
+        tertiaryFixed = transition.animateColor(themeSpec, label = "tertiaryFixed") { it.tertiaryFixed }.value,
+        tertiaryFixedDim = transition.animateColor(themeSpec, label = "tertiaryFixedDim") { it.tertiaryFixedDim }.value,
+        onTertiaryFixed = transition.animateColor(themeSpec, label = "onTertiaryFixed") { it.onTertiaryFixed }.value,
+        onTertiaryFixedVariant = transition.animateColor(themeSpec, label = "onTertiaryFixedVariant") { it.onTertiaryFixedVariant }.value,
+    )
+}
+
+@Composable
+private fun animatedThemeConfig(target: ThemeConfig): ThemeConfig {
+    val spec = tween<Color>(360, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+    val background by animateColorAsState(Color(target.background), spec, label = "theme_background")
+    val card by animateColorAsState(Color(target.card), spec, label = "theme_card")
+    val accent by animateColorAsState(Color(target.accent), spec, label = "theme_accent")
+    val text by animateColorAsState(Color(target.textColor), spec, label = "theme_text")
+    val heading by animateColorAsState(Color(target.headingColor), spec, label = "theme_heading")
+    val pill by animateColorAsState(Color(target.pillColor), spec, label = "theme_pill")
+    val m3Back by animateColorAsState(Color(target.material3Background), spec, label = "theme_m3_background")
+    val m3Card by animateColorAsState(Color(target.material3Card), spec, label = "theme_m3_card")
+    return target.copy(
+        background = argbOf(background), card = argbOf(card), accent = argbOf(accent),
+        textColor = argbOf(text), headingColor = argbOf(heading), pillColor = argbOf(pill),
+        material3Background = argbOf(m3Back), material3Card = argbOf(m3Card),
+    )
+}
+
+@Composable
 fun OrionTheme(content: @Composable () -> Unit) {
     val assets = LocalContext.current.assets
     val base = remember { inter(assets) }
@@ -218,10 +303,12 @@ fun OrionTheme(content: @Composable () -> Unit) {
     // Material 3 resolves its seed into the full role scheme for the current light/dark mode; every other
     // theme uses its saved config as-is.
     val resolved = remember(saved, systemDark) { resolveTheme(saved, systemDark) }
-    val theme = resolved.config
+    // Theme changes cross-fade every Material role and the app's own palette instead of snapping between looks.
+    val motionScheme = animatedColorScheme(resolved.material3)
+    val theme = animatedThemeConfig(resolved.config)
     androidx.compose.runtime.SideEffect {
         ThemeStore.resolveActive(theme)
-        applyThemeColors(theme, resolved.material3)
+        applyThemeColors(theme, motionScheme)
         val activity = view.context as? android.app.Activity
         if (activity != null) {
             val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -237,7 +324,7 @@ fun OrionTheme(content: @Composable () -> Unit) {
         LocalCard provides theme.cardColor,
     ) {
     MaterialExpressiveTheme(
-        colorScheme = resolved.material3,
+        colorScheme = motionScheme,
         typography = base.copy(
             displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = if (Tr.current.rtl) 0.sp else (-0.7).sp, fontSize = 28.sp, lineHeight = 34.sp),
             headlineSmall = base.headlineSmall.copy(fontSize = 21.sp, lineHeight = 27.sp),
@@ -345,8 +432,9 @@ fun Modifier.pressable(
     val own = remember { MutableInteractionSource() }
     @Suppress("NAME_SHADOWING") val source = source ?: own
     val down = sunk(source)
-    val size by animateFloatAsState(if (down) scale else 1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "press")
+    val size by animateFloatAsState(if (down) scale else 1f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow), label = "press")
     val focused by source.collectIsFocusedAsState()
+    val ringAlpha by animateFloatAsState(if (focused) 1f else 0f, tween(170), label = "press_ring")
     val tap = {
         cue?.let { Feel.play(view, it) }
         onClick()
@@ -354,7 +442,7 @@ fun Modifier.pressable(
     val press = drawWithContent {
         drawContent()
         // a finger never leaves focus behind, so this shows only when the keys move around
-        if (focused) drawRoundRect(ring, style = Stroke(2.dp.toPx()), cornerRadius = CornerRadius(minOf(18.dp.toPx(), this.size.height / 2)))
+        if (ringAlpha > 0.01f) drawRoundRect(ring.copy(alpha = ringAlpha), style = Stroke(2.dp.toPx()), cornerRadius = CornerRadius(minOf(18.dp.toPx(), this.size.height / 2)))
     }.graphicsLayer {
         scaleX = size
         scaleY = size
@@ -376,14 +464,15 @@ fun Modifier.pressable(
  */
 fun Modifier.padFocus(enabled: Boolean = true, ring: Color = Amber, cornerRadius: Dp = 18.dp): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
+    val ringAlpha by animateFloatAsState(if (focused && enabled) 1f else 0f, tween(170), label = "focus_ring")
     onFocusChanged { focused = it.isFocused }.drawWithContent {
         drawContent()
-        if (focused && enabled) {
+        if (ringAlpha > 0.01f) {
             val stroke = 2.dp.toPx()
             val inset = stroke / 2f
             val room = (size.height - stroke).coerceAtLeast(0f)
             drawRoundRect(
-                color = ring,
+                color = ring.copy(alpha = ringAlpha),
                 topLeft = Offset(inset, inset),
                 size = Size((size.width - stroke).coerceAtLeast(0f), room),
                 cornerRadius = CornerRadius(minOf(cornerRadius.toPx(), room / 2f)),
@@ -474,7 +563,16 @@ fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier,
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         ),
-    ) { Icon(icon, label, Modifier.size(size * 0.5f)) }
+    ) {
+        AnimatedContent(
+            targetState = icon,
+            transitionSpec = {
+                (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = tween(190))) togetherWith
+                    (fadeOut(tween(100)) + scaleOut(targetScale = 0.72f, animationSpec = tween(130)))
+            },
+            label = "button_icon",
+        ) { shown -> Icon(shown, label, Modifier.size(size * 0.5f)) }
+    }
 }
 
 /** Tabs in one Material 3 segmented row. */
@@ -504,11 +602,20 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
 
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, strong: Boolean = false) {
+    val tone = tween<Color>(220)
+    val container by animateColorAsState(
+        if (strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+        tone, label = "chip_container",
+    )
+    val content by animateColorAsState(
+        if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+        tone, label = "chip_content",
+    )
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = if (strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+        color = container,
+        contentColor = content,
     ) {
         Text(text, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
@@ -613,7 +720,7 @@ fun LoadingRow(text: String, modifier: Modifier = Modifier, icon: ImageVector = 
 fun SkeletonRow(modifier: Modifier = Modifier) {
     val tone = MaterialTheme.colorScheme.surfaceContainerHighest
     Row(
-        modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+        modifier.fillMaxWidth().shimmer(true).heightIn(min = 50.dp).padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tone))
@@ -707,9 +814,10 @@ fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Compo
             color = heading, style = MaterialTheme.typography.labelLarge,
         )
         val opacity = theme.cardOpacity.coerceIn(0.2f, 1f)
-        if (bare) Column(Modifier.fillMaxWidth(), content = content)
+        val settle = Modifier.animateContentSize(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
+        if (bare) Column(Modifier.fillMaxWidth().then(settle), content = content)
         else Surface(
-            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().then(settle), shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = opacity),
         ) { Column(Modifier.fillMaxWidth(), content = content) }
     }
@@ -823,8 +931,8 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
         Unit
     }
     val anim = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, androidx.compose.animation.core.tween(170)) }
-    LaunchedEffect(leaving) { if (leaving) { anim.animateTo(0f, androidx.compose.animation.core.tween(130)); onDismiss() } }
+    LaunchedEffect(Unit) { anim.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) }
+    LaunchedEffect(leaving) { if (leaving) { anim.animateTo(0f, tween(135)); onDismiss() } }
     // the dialog is told about the keyboard, to stay above it
     Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -850,7 +958,13 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
                 base.copy(alpha = if (thin) 0.62f * opacity else opacity)
             }
             val dialogBase = Modifier.widthIn(max = 380.dp).fillMaxWidth()
-                .graphicsLayer { alpha = anim.value; val k = 0.94f + 0.06f * anim.value; scaleX = k; scaleY = k }
+                .graphicsLayer {
+                    val shown = anim.value.coerceIn(0f, 1f)
+                    alpha = shown
+                    translationY = (1f - shown) * 26.dp.toPx()
+                    val k = 0.92f + 0.08f * shown
+                    scaleX = k; scaleY = k
+                }
                 .clip(RoundedCornerShape(28.dp)).background(dialogColor)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
             Column(
@@ -901,10 +1015,12 @@ fun <T> ChoiceDialog(
     title: String, options: List<Pair<T, String>>, selected: T?, onDismiss: () -> Unit, detail: (T) -> String? = { null }, onPick: (T) -> Unit,
 ) {
     GlassDialog(title, onDismiss) {
-        options.forEach { (value, label) ->
-            SettingRow(label, Modifier.padStart(value == selected), detail = detail(value), onClick = { onPick(value) }, trailing = {
-                if (value == selected) Icon(Icons.Check, "Chosen", Modifier.size(20.dp), tint = Amber) else Spacer(Modifier.size(20.dp))
-            })
+        options.forEachIndexed { index, (value, label) ->
+            Box(Modifier.arrive(true, index)) {
+                SettingRow(label, Modifier.padStart(value == selected), detail = detail(value), onClick = { onPick(value) }, trailing = {
+                    if (value == selected) Icon(Icons.Check, "Chosen", Modifier.size(20.dp), tint = Amber) else Spacer(Modifier.size(20.dp))
+                })
+            }
         }
     }
 }

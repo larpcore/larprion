@@ -1,7 +1,10 @@
 package com.orion.emu.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -182,7 +185,7 @@ fun BackupScreen(model: LibraryViewModel, host: Host) {
         ) {
             if (!model.fileAccess) {
                 item {
-                    SettingsGroup("Permission needed", wide) {
+                    SettingsGroup("Permission needed", wide.animateItem()) {
                         SettingRow(
                             "Allow Orion to manage files",
                             icon = Icons.Folder,
@@ -195,7 +198,7 @@ fun BackupScreen(model: LibraryViewModel, host: Host) {
 
             if (working != null) {
                 item {
-                    SettingsGroup(if (working == "backup") "Backing up" else "Restoring", wide) {
+                    SettingsGroup(if (working == "backup") "Backing up" else "Restoring", wide.animateItem()) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(workLabel.ifEmpty { "Working…" }, color = Ink, style = MaterialTheme.typography.bodyMedium)
                             LinearProgressIndicator(
@@ -213,7 +216,7 @@ fun BackupScreen(model: LibraryViewModel, host: Host) {
 
             item {
                 val chosenIds = liveItems.filter { exportSelected[it.id] != false }.map { it.id }.toSet()
-                SettingsGroup("Backup", wide) {
+                SettingsGroup("Backup", wide.animateItem()) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Backup name", Modifier.padding(start = 4.dp), color = InkSoft, style = MaterialTheme.typography.labelMedium)
                         GlassField(
@@ -277,7 +280,7 @@ fun BackupScreen(model: LibraryViewModel, host: Host) {
             }
 
             item {
-                SettingsGroup("Restore & import", wide) {
+                SettingsGroup("Restore & import", wide.animateItem()) {
                     if (!selectingDelete) {
                         SettingRow(
                             if (pickingFile) "Reading backup .zip…" else "Import from backup .zip…",
@@ -569,8 +572,8 @@ internal fun BackupCategoryTree(
 
         AnimatedVisibility(
             visible = isExpanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(220)) + fadeOut(tween(160)),
         ) {
             Column(
                 Modifier

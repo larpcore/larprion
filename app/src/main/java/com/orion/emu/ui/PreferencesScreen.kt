@@ -106,7 +106,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
     PinnedPage(page, scrolled = { list.canScrollBackward }, header = { ScreenTitle("Orion settings", modifier = wide, onBack = { model.back() }) }) { inner ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             item {
-                SettingsGroup("Language", wide) {
+                SettingsGroup("Language", wide.animateItem()) {
                     val own = Tr.choice.isEmpty()
                     SettingRow(
                         "Language", icon = Icons.Globe, detail = "Orion's own words; game names and the games themselves stay as they are",
@@ -115,7 +115,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("While playing", wide) {
+                SettingsGroup("While playing", wide.animateItem()) {
                     Kept("pause_resume_wine", true, "Pause games in the background", Icons.Clock, "A game waits while another app is in front")
                     Kept("high_refresh_rate_mode", false, "Highest refresh rate", Icons.Gauge, "Asks the screen for its fastest rate during games")
                     Kept("performance_boost_thermal_backoff", false, "Ease off when the phone is hot", Icons.Speed, "Orion stops holding the processor's clocks up until it has cooled")
@@ -123,7 +123,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Feel", wide) {
+                SettingsGroup("Feel", wide.animateItem()) {
                     var haptics by remember { mutableStateOf(Feel.haptics(context)) }
                     var sounds by remember { mutableStateOf(Feel.sounds(context)) }
                     SettingRow(
@@ -151,7 +151,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 val fpsOptions = remember(maxRefresh) {
                     if (maxRefresh >= 110f) listOf("24", "30", "60", "120") else listOf("24", "30", "60")
                 }
-                SettingsGroup("Recording", wide) {
+                SettingsGroup("Recording", wide.animateItem()) {
                     Chosen(RecordingSettings.SIDE, RecordingSettings.USUAL_SIDE, "Resolution", Icons.Film, listOf("540p", "720p", "1080p", "Game"))
                     Chosen(RecordingSettings.FRAME_RATE, RecordingSettings.USUAL_FPS, "Frames a second", Icons.Gauge, fpsOptions)
                     Chosen(RecordingSettings.QUALITY, RecordingSettings.USUAL_RATE, "Bitrate", Icons.Speed, listOf("6 Mbps", "12 Mbps", "20 Mbps", "35 Mbps", "50 Mbps"))
@@ -162,7 +162,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Voice chat", wide) {
+                SettingsGroup("Voice chat", wide.animateItem()) {
                     var microphone by remember {
                         // an "on" whose permission was taken away is not kept: granting it again must not switch the microphone on unasked
                         val on = preferences.getBoolean("microphone_for_games", false) && MicrophoneComponent.allowed(context)
@@ -192,7 +192,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Mouse", wide) {
+                SettingsGroup("Mouse", wide.animateItem()) {
                     Kept("cursor_lock", true, "Keep a mouse inside the game", Icons.Mouse, "A connected mouse is captured while a game runs")
                     Column(Modifier.padding(bottom = 6.dp)) {
                         SettingRow("Pointer speed", value = "${(speed * 100).roundToInt()} %", icon = Icons.Pointer)
@@ -204,21 +204,21 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Android", wide) {
+                SettingsGroup("Android", wide.animateItem()) {
                     Kept("share_android_clipboard", false, "Share the clipboard with games", Icons.Copy)
                     Kept("open_with_android_browser", false, "Open web links in your browser", Icons.Globe, "Instead of the browser inside Wine")
                     Kept("enable_file_provider", true, "Show Orion's files to other apps", Icons.Open, "In Android's file picker. Changes after Orion restarts.")
                 }
             }
             item {
-                SettingsGroup("Processor presets", wide) {
+                SettingsGroup("Processor presets", wide.animateItem()) {
                     Emulator.entries.forEach { emulator ->
                         SettingRow("${emulator.title} presets", detail = "What new containers start with, and your own", mark = if (emulator == Emulator.FEXCORE) Mark.FEX else Mark.BOX64, onClick = { model.open(Screen.Presets(emulator)) })
                     }
                 }
             }
             item {
-                SettingsGroup("MIDI instruments", wide) {
+                SettingsGroup("MIDI instruments", wide.animateItem()) {
                     SettingRow("Built in", icon = Icons.Note)
                     fonts.forEach { name ->
                         SettingRow(name, icon = Icons.Note, trailing = { RoundButton(Icons.Trash, "Remove $name", size = 34.dp) { removingFont = name } })
@@ -227,7 +227,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Files", wide) {
+                SettingsGroup("Files", wide.animateItem()) {
                     SettingRow("Orion folder", detail = "Where exports and logs are written", value = StorageVolumes.placeLabel(context, java.io.File(path)), icon = Icons.Folder, onClick = {
                         host.pickFolder {
                             if (folder.choose(it)) path = folder.path() else model.message = "Choose a readable folder on phone, SD card, or USB drive"
@@ -239,7 +239,7 @@ fun PreferencesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Troubleshooting", wide) {
+                SettingsGroup("Troubleshooting", wide.animateItem()) {
                     SettingRow("Reinstall system files", detail = "Unpacks Orion's Linux files again", icon = Icons.Sync, onClick = { reinstall = true })
                 }
             }

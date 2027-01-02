@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.BoxScope
@@ -40,6 +41,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -179,6 +182,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
 
         CompositionLocalProvider(LocalScreenful provides screen) {
         ThemeBackground(theme)
+        Snowfall(model.snowfall, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().then(if (resumed) Modifier.haze(haze) else Modifier)) {
             var depth by remember { mutableStateOf(model.stack.size) }
             val goingBack = model.stack.size < depth
@@ -268,7 +272,9 @@ private fun Home(model: LibraryViewModel, host: Host, landscape: Boolean, paddin
         transitionSpec = {
             val side: AnimatedContentTransitionScope.SlideDirection =
                 if (targetState > initialState) AnimatedContentTransitionScope.SlideDirection.Start else AnimatedContentTransitionScope.SlideDirection.End
-            (slideIntoContainer(side, spring(0.88f, Spring.StiffnessMediumLow)) { it / 12 } + fadeIn(tween(220, delayMillis = 30))) togetherWith fadeOut(tween(140))
+            (slideIntoContainer(side, spring(0.88f, Spring.StiffnessMediumLow)) { it / 11 } + fadeIn(tween(240, delayMillis = 26)) +
+                scaleIn(initialScale = 0.988f, animationSpec = tween(260, easing = EmphasizedEasing))) togetherWith
+                (fadeOut(tween(135)) + scaleOut(targetScale = 0.994f, animationSpec = tween(160)))
         },
         label = "tab",
     ) { tab ->
@@ -521,9 +527,10 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
 
 @Composable
 private fun DockItem(icon: ImageVector, label: String, selected: Boolean, size: Dp, tint: Color = Amber, onClick: () -> Unit) {
-    val lift by animateDpAsState(size * if (selected) 0.47f else 0.42f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium), label = "icon")
+    val lift by animateDpAsState(size * if (selected) 0.47f else 0.42f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium), label = "icon")
+    val ink by animateColorAsState(if (selected) tint else InkSoft, tween(220), label = "dock_item")
     Box(Modifier.size(size).pressable(scale = 0.86f, role = Role.Tab, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(lift), tint = if (selected) tint else InkSoft)
+        Icon(icon, label, Modifier.size(lift), tint = ink)
     }
 }
 
@@ -596,7 +603,8 @@ private fun Message(model: LibraryViewModel, modifier: Modifier, lift: Dp) {
     }
     AnimatedVisibility(
         text != null, modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = lift),
-        enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut(),
+        enter = slideInVertically(spring(0.86f, Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(tween(200)) + scaleIn(initialScale = 0.94f, animationSpec = spring(0.86f, Spring.StiffnessMediumLow)),
+        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)),
     ) {
         Text(
             last,
@@ -614,7 +622,11 @@ private fun Message(model: LibraryViewModel, modifier: Modifier, lift: Dp) {
 private fun Working(label: String?) {
     var last by remember { mutableStateOf("") }
     if (label != null) last = label
-    AnimatedVisibility(label != null, enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(
+        label != null,
+        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.97f, animationSpec = spring(0.86f, Spring.StiffnessMediumLow)),
+        exit = fadeOut(tween(160)),
+    ) {
         BackHandler {}
         Box(
             Modifier.fillMaxSize().background(Color(0xD1000000)).focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, indication = null) {},
@@ -704,10 +716,19 @@ fun ScreenTitle(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (mark != null) Icon(mark, null, Modifier.padding(end = 10.dp).size(24.dp), tint = headingInk)
                 Text(title, Modifier.weight(1f, fill = false), color = headingInk, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (tally != null) Text(
-                    tally, Modifier.padding(start = 10.dp).glass(CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
-                    color = Amber, style = type.labelLarge, maxLines = 1,
-                )
+                AnimatedContent(
+                    targetState = tally,
+                    transitionSpec = {
+                        (fadeIn(tween(170)) + scaleIn(initialScale = 0.82f, animationSpec = spring(0.8f, Spring.StiffnessMedium))) togetherWith
+                            (fadeOut(tween(110)) + scaleOut(targetScale = 0.82f, animationSpec = tween(120)))
+                    },
+                    label = "tally",
+                ) { shown ->
+                    if (shown != null) Text(
+                        shown, Modifier.padding(start = 10.dp).glass(CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
+                        color = Amber, style = type.labelLarge, maxLines = 1,
+                    )
+                }
             }
             if (subtitle != null) Text(subtitle, color = headingInk.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

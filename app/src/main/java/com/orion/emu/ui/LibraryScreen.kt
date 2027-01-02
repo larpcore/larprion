@@ -331,7 +331,11 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
                 if (!myGames) RoundButton(if (model.wide) Icons.Posters else Icons.Wide, if (model.wide) "Show tall covers" else "Show wide covers", onClick = { model.showWide(!model.wide) })
                 else Spacer(Modifier.size(40.dp))
             }
-            AnimatedVisibility(searching, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            AnimatedVisibility(
+                searching,
+                enter = expandVertically(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) + fadeIn(androidx.compose.animation.core.tween(220)),
+                exit = shrinkVertically(androidx.compose.animation.core.tween(210)) + fadeOut(androidx.compose.animation.core.tween(150)),
+            ) {
                 GlassField(term, { term = it; toTop() }, "Search your games", Modifier.padding(top = 4.dp, bottom = 4.dp).focusRequester(search), icon = Icons.Search)
             }
             if (model.show != LibraryShow.ALL) GlassButton("Showing ${model.show.title}", Modifier.align(Alignment.Start).padding(bottom = 4.dp), icon = Icons.Close) {
@@ -369,7 +373,7 @@ fun LibraryScreen(model: LibraryViewModel, host: Host, landscape: Boolean, paddi
         }
         if (featured != null) item(key = "featured", span = { GridItemSpan(maxLineSpan) }) {
             Featured(
-                featured, screen.featured(across), watch("featured", featured).padStart(startOn == null),
+                featured, screen.featured(across), Modifier.animateItem().then(watch("featured", featured)).padStart(startOn == null),
                 playable = model.playBlocker(featured) == null,
                 onOpen = { model.lastOpened = null; model.open(Screen.GamePage(featured.id)) }, onPlay = { model.launch(host.activity, featured) },
             )

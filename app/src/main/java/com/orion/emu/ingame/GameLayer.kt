@@ -21,6 +21,8 @@ import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -319,20 +321,22 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
             }
             AnimatedVisibility(
                 newsShown, Modifier.align(Alignment.BottomCenter),
-                enter = fadeIn(tween(220)) + slideInVertically(tween(320)) { it }, exit = fadeOut(tween(260)) + slideOutVertically(tween(320)) { it },
+                enter = fadeIn(tween(200)) + slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { it } +
+                    scaleIn(initialScale = 0.94f, animationSpec = spring(0.82f, Spring.StiffnessMedium)),
+                exit = fadeOut(tween(220)) + slideOutVertically(tween(280)) { it } + scaleOut(targetScale = 0.96f, animationSpec = tween(220)),
             ) {
                 news?.let { shown ->
                     val achievement = shown.achievement
                     if (achievement != null) AchievementNews(newsApp, achievement, shown.picture) else Notice(shown.title, shown.text)
                 }
             }
-            AnimatedVisibility(menuShown, enter = fadeIn(tween(160)), exit = fadeOut(tween(160))) {
+            AnimatedVisibility(menuShown, enter = fadeIn(tween(180)), exit = fadeOut(tween(150))) {
                 Box(Modifier.fillMaxSize().background(Color(0x1F000000)).pointerInput(Unit) { detectTapGestures { closeMenu() } })
             }
             AnimatedVisibility(
                 menuShown, Modifier.align(Alignment.TopStart),
-                enter = fadeIn(tween(140)) + scaleIn(tween(200), 0.9f, TransformOrigin(0f, 0f)),
-                exit = fadeOut(tween(120)) + scaleOut(tween(140), 0.94f, TransformOrigin(0f, 0f)),
+                enter = fadeIn(tween(150)) + scaleIn(spring(0.8f, Spring.StiffnessMediumLow), 0.88f, TransformOrigin(0f, 0f)),
+                exit = fadeOut(tween(120)) + scaleOut(tween(150), 0.94f, TransformOrigin(0f, 0f)),
             ) {
                 val current = settings ?: remember { HudSettings.load(preferences, session.hadFpsCounter) }
                 GameMenu(session, page, current, MenuActions(close = ::closeMenu, open = { page = it }, hud = ::changeHud), menuPad, clearOfHud(hudAt))

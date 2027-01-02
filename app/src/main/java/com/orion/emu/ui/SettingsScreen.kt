@@ -69,7 +69,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
     PinnedPage(padding, scrolled = { list.canScrollBackward }, header = { ScreenTitle("Settings", modifier = Modifier.widthIn(max = 620.dp)) }) { inner ->
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
-            SettingsGroup("Store accounts", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Store accounts", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow("Steam", detail = steamLine(steam), value = steam.account, icon = Icons.Steam, onClick = { model.open(Screen.Steam) })
                 SettingRow(
                     "GOG", icon = Icons.Gog, onClick = { model.open(Screen.Gog) }, value = gog.account,
@@ -89,7 +89,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Files", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Files", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow(
                     "File manager", icon = Icons.Folder,
                     detail = "The phone's files and the containers' drives; install drivers and packages",
@@ -98,7 +98,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Wine", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Wine", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow(
                     "Containers", detail = "Create, copy, delete and set up",
                     value = model.containers.size.toString(), onClick = { model.open(Screen.Containers) },
@@ -110,7 +110,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Covers and trailers", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Covers and trailers", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow("Find covers online", detail = "Sends game names to Steam, GOG and SteamGridDB", trailing = {
                     Toggle(online) {
                         online = it
@@ -136,7 +136,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Appearance", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Appearance", Modifier.widthIn(max = 620.dp).animateItem()) {
                 val theme = ThemeStore.config
                 SettingRow(
                     "Theme and appearance", icon = Icons.Palette,
@@ -146,7 +146,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Downloads", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Downloads", Modifier.widthIn(max = 620.dp).animateItem()) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 var faster by remember { mutableStateOf(com.orion.emu.library.Downloader.parallel) }
                 SettingRow("Faster downloads", detail = "Uses several connections for big files. May not help on every network", trailing = {
@@ -158,7 +158,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Modding", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Modding", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow(
                     "Mod manager", icon = Icons.Package,
                     detail = "Import mod tools and manage installed mods",
@@ -167,7 +167,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("Privacy and security", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("Privacy and security", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow("What Orion shares", detail = if (com.orion.emu.library.Reports.available) "No account, no ads, no tracking; crash reports only if you agree" else "No account, no ads, no tracking", onClick = { sharing = true }, icon = Icons.Shield)
                 if (com.orion.emu.library.Reports.available) SettingRow(
                     "Crash reports", icon = Icons.Shield, onClick = { reporting = true },
@@ -193,7 +193,7 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
-            SettingsGroup("About", Modifier.widthIn(max = 620.dp)) {
+            SettingsGroup("About", Modifier.widthIn(max = 620.dp).animateItem()) {
                 SettingRow("Orion Emu", detail = "Free software under the GNU GPL, version 3", value = version, trailing = {}, icon = Icons.About)
                 val waiting = model.updateCount
                 SettingRow(

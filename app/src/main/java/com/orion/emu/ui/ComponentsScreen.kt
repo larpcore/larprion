@@ -17,6 +17,15 @@ import com.orion.emu.library.ChipMaker
 import com.orion.emu.library.DriverSource
 import com.orion.emu.library.PackageSource
 import com.orion.emu.library.PackageTask
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -179,7 +188,7 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                         }
                     }
                     if (found.installed.isNotEmpty()) item(key = "added") {
-                        SettingsGroup("Added by you", wide) {
+                        SettingsGroup("Added by you", wide.animateItem()) {
                             found.installed.forEach { profile ->
                                 SettingRow(profile.verName, detail = facts(model, kind, profile), onClick = { shown = profile }, icon = Icons.Package, mark = markOf(profile.type), trailing = {
                                     RoundButton(Icons.Trash, "Remove ${profile.verName}", size = 34.dp) { removing = profile }
@@ -188,19 +197,19 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                         }
                     }
                     item(key = "from") {
-                        SettingsGroup(null, wide) {
+                        SettingsGroup(null, wide.animateItem()) {
                             SettingRow("Download from", value = model.packageSource.title, icon = Icons.Globe, onClick = { choosingSource = true })
                             SettingRow("Add from a file", detail = "A .wcp package. Add only packages you trust.", icon = Icons.Open, onClick = { host.pickFile { model.readPackage(it) } })
                         }
                     }
                     val offered = found.offered.filter { it.remoteUrl !in tasks }
                     if (model.offers == null) item(key = "none") {
-                        SettingsGroup(null, wide) {
+                        SettingsGroup(null, wide.animateItem()) {
                             if (model.lookingForPackages) SettingRow("Asking what there is…", icon = Icons.Globe, trailing = { Spinning() })
                             else SettingRow("The list could not be had", detail = if (missing != null) "It is asked for when you are back online" else "Tap to try again", icon = Icons.NoNetwork, onClick = { model.lookForPackages(again = true) })
                         }
                     } else if (offered.isEmpty()) item(key = "empty") {
-                        SettingsGroup(null, wide) { SettingRow("This list has nothing more of this kind", icon = Icons.Globe) }
+                        SettingsGroup(null, wide.animateItem()) { SettingRow("This list has nothing more of this kind", icon = Icons.Globe) }
                     } else {
                         item(key = "to get") { Heading("To download · ${offered.size}", wide) }
                         if (offered.size > SEARCHED) item(key = "search") { GlassField(term, { term = it }, "Search", wide, icon = Icons.Search) }
@@ -215,7 +224,7 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                 if (found == null) item { Waiting() }
                 else {
                     if (missing != null) item(key = "offline") { OfflineCard(missing, NEEDS_INTERNET, wide) }
-                    item(key = "phone") { SettingsGroup("This phone", wide) { SettingRow(found.card, detail = "Graphics chip", icon = Icons.Card) } }
+                    item(key = "phone") { SettingsGroup("This phone", wide.animateItem()) { SettingRow(found.card, detail = "Graphics chip", icon = Icons.Card) } }
                     val coming = tasks.values.filter { it.driver }
                     if (coming.isNotEmpty()) {
                         item(key = "coming") { Heading("Being added", wide) }
@@ -227,7 +236,7 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                         }
                     }
                     if (found.installed.isNotEmpty()) item(key = "added") {
-                        SettingsGroup("Added by you", wide) {
+                        SettingsGroup("Added by you", wide.animateItem()) {
                             found.installed.forEach { driver ->
                                 SettingRow(driver.name, detail = driver.version, icon = Icons.Card, trailing = {
                                     RoundButton(Icons.Trash, "Remove ${driver.name}", size = 34.dp) { removingDriver = driver }
@@ -236,7 +245,7 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                         }
                     }
                     item(key = "from") {
-                        SettingsGroup(null, wide) {
+                        SettingsGroup(null, wide.animateItem()) {
                             SettingRow("Download from", value = model.driverSource?.title.orEmpty(), icon = Icons.Globe, onClick = { choosingDrivers = true })
                             SettingRow("Add from a zip file", detail = "A driver packaged for libadrenotools. Add only drivers you trust.", icon = Icons.Open, onClick = { host.pickFile { model.addDriver(it) } })
                         }
@@ -250,12 +259,12 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                     val have = found.installed.mapNotNull { it.from }.toSet()
                     val offered = model.driverOffers?.filter { it.stamp !in have && it.address !in tasks }
                     if (offered == null) item(key = "none") {
-                        SettingsGroup(null, wide) {
+                        SettingsGroup(null, wide.animateItem()) {
                             if (model.lookingForDrivers) SettingRow("Asking what there is…", icon = Icons.Globe, trailing = { Spinning() })
                             else SettingRow("The list could not be had", detail = if (missing != null) "It is asked for when you are back online" else "Tap to try again. GitHub answers only so many times an hour.", icon = Icons.NoNetwork, onClick = { model.lookForDrivers(again = true) })
                         }
                     } else if (offered.isEmpty()) item(key = "empty") {
-                        SettingsGroup(null, wide) { SettingRow("This source has nothing more", icon = Icons.Globe) }
+                        SettingsGroup(null, wide.animateItem()) { SettingRow("This source has nothing more", icon = Icons.Globe) }
                     } else {
                         item(key = "to get") { Heading("To download · ${offered.size}", wide) }
                         if (offered.size > SEARCHED) item(key = "search") { GlassField(term, { term = it }, "Search", wide, icon = Icons.Search) }
@@ -423,15 +432,24 @@ private fun DownloadCard(mark: Mark?, icon: ImageVector, title: String, line: St
             }
         }
         Spacer(Modifier.width(12.dp))
-        when (task?.step) {
-            null -> GlassButton("Get", onClick = onGet)
-            PackageTask.Step.WAITING, PackageTask.Step.DOWNLOADING -> RoundButton(Icons.Close, "Cancel $title", size = 34.dp, onClick = onCancel)
-            PackageTask.Step.UNPACKING -> Spinning()
-            PackageTask.Step.ASKING -> GlassButton("Look", onClick = onAsk)
-            PackageTask.Step.FAILED -> {
-                GlassButton("Again", onClick = onGet)
-                Spacer(Modifier.width(8.dp))
-                RoundButton(Icons.Close, "Dismiss", size = 34.dp, onClick = onCancel)
+        AnimatedContent(
+            targetState = task?.step,
+            transitionSpec = {
+                (fadeIn(tween(150)) + scaleIn(initialScale = 0.86f, animationSpec = spring(0.8f, Spring.StiffnessMedium))) togetherWith
+                    (fadeOut(tween(100)) + scaleOut(targetScale = 0.86f, animationSpec = tween(120)))
+            },
+            label = "package_action",
+        ) { step ->
+            when (step) {
+                null -> GlassButton("Get", onClick = onGet)
+                PackageTask.Step.WAITING, PackageTask.Step.DOWNLOADING -> RoundButton(Icons.Close, "Cancel $title", size = 34.dp, onClick = onCancel)
+                PackageTask.Step.UNPACKING -> Spinning()
+                PackageTask.Step.ASKING -> GlassButton("Look", onClick = onAsk)
+                PackageTask.Step.FAILED -> {
+                    GlassButton("Again", onClick = onGet)
+                    Spacer(Modifier.width(8.dp))
+                    RoundButton(Icons.Close, "Dismiss", size = 34.dp, onClick = onCancel)
+                }
             }
         }
     }

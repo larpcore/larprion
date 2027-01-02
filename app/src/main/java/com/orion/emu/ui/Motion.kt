@@ -11,6 +11,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -49,20 +51,27 @@ import kotlinx.coroutines.launch
 
 private val Settle = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
+/** Material 3 expressive deceleration: a quick start and a long, soft landing. */
+internal val EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+/** The curve used for quick in-between states such as a colour change. */
+internal val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
 /** The first screenful of a list rises into place, one item shortly after the other; [order] says when. */
 fun Modifier.arrive(play: Boolean, order: Int): Modifier = composed {
     val begin = remember { play && order < 14 }
     if (!begin) return@composed this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(order * 32L)
-        progress.animateTo(1f, tween(420, easing = Settle))
+        delay(order * 30L)
+        progress.animateTo(1f, tween(460, easing = Settle))
     }
     graphicsLayer {
-        alpha = progress.value
-        translationY = (1f - progress.value) * 36.dp.toPx()
-        scaleX = 0.96f + 0.04f * progress.value
-        scaleY = scaleX
+        val shown = progress.value.coerceIn(0f, 1f)
+        alpha = shown
+        translationY = (1f - shown) * 38.dp.toPx()
+        val k = 0.955f + 0.045f * shown
+        scaleX = k
+        scaleY = k
     }
 }
 
@@ -133,11 +142,15 @@ fun FastScroller(state: LazyGridState, count: Int, letter: (Int) -> String, modi
 
 private val Ease = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
-/** Page and tab moves ride a near-critical spring: no hard start or stop, and a shorter travel than the old tweens. */
+/** Page and tab moves ride a near-critical spring: no hard start or stop, a little depth and a shorter travel than the old tweens. */
 internal fun forward(): ContentTransform =
-    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
-        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeOut(tween(160)))
+    (slideInHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { it / 9 } + fadeIn(tween(250, delayMillis = 18)) +
+        scaleIn(initialScale = 0.985f, animationSpec = tween(280, easing = EmphasizedEasing))) togetherWith
+        (slideOutHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeOut(tween(150)) +
+            scaleOut(targetScale = 0.992f, animationSpec = tween(180, easing = EmphasizedEasing)))
 
 internal fun backward(): ContentTransform =
-    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
-        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeOut(tween(160)))
+    (slideInHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeIn(tween(250, delayMillis = 18)) +
+        scaleIn(initialScale = 0.985f, animationSpec = tween(280, easing = EmphasizedEasing))) togetherWith
+        (slideOutHorizontally(spring(0.88f, Spring.StiffnessMediumLow)) { it / 9 } + fadeOut(tween(150)) +
+            scaleOut(targetScale = 0.992f, animationSpec = tween(180, easing = EmphasizedEasing)))

@@ -110,7 +110,7 @@ fun UpdatesScreen(model: LibraryViewModel, host: Host) {
     PinnedPage(page, scrolled = { list.canScrollBackward }, header = { ScreenTitle("Updates", modifier = wide, onBack = { model.back() }) }) { inner ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             item {
-                SettingsGroup("Orion", wide) {
+                SettingsGroup("Orion", wide.animateItem()) {
                     val offered = model.update
                     SettingRow(
                         "Orion ${BuildConfig.VERSION_NAME}", icon = Icons.About, trailing = {},
@@ -127,13 +127,13 @@ fun UpdatesScreen(model: LibraryViewModel, host: Host) {
             }
             model.update?.takeIf { it.changes.isNotBlank() }?.let { offered ->
                 item {
-                    SettingsGroup("What's new in ${offered.name}", wide) {
+                    SettingsGroup("What's new in ${offered.name}", wide.animateItem()) {
                         Changelog(offered.changes, Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
                     }
                 }
             }
             item {
-                SettingsGroup("System files", wide) {
+                SettingsGroup("System files", wide.animateItem()) {
                     if (model.systemPending.isEmpty() && held.isEmpty()) {
                         SettingRow("Nothing downloaded yet", detail = "They come at the first start", trailing = {}, icon = Icons.Package)
                     }
@@ -166,7 +166,7 @@ fun UpdatesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             if (model.wineSwitches.isNotEmpty() || model.componentSwitches.isNotEmpty() || model.switchUndos.isNotEmpty()) item {
-                SettingsGroup("Containers", wide) {
+                SettingsGroup("Containers", wide.animateItem()) {
                     for (entry in model.switchUndos) {
                         SettingRow(
                             "Undo for ${entry.containerName}", icon = Icons.Undo, value = "Undo",
@@ -191,7 +191,7 @@ fun UpdatesScreen(model: LibraryViewModel, host: Host) {
                 }
             }
             item {
-                SettingsGroup("Packages", wide) {
+                SettingsGroup("Packages", wide.animateItem()) {
                     if (model.componentUpdates.isEmpty()) {
                         SettingRow("Wine, DXML, DXVK, Box64 and the rest", detail = "All up to date", icon = Icons.Package, onClick = { model.open(Screen.Components) })
                     }

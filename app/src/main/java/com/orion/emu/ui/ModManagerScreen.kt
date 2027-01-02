@@ -504,7 +504,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                 ) {
                     if (tool == null) {
                         item(key = "tools") {
-                            SettingsGroup("Mod tools", wide) {
+                            SettingsGroup("Mod tools", wide.animateItem()) {
                                 SettingRow(
                                     "Import mod tool", icon = Icons.Download,
                                     detail = "Choose a .zip or .7z tool package",
@@ -528,7 +528,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                     } else {
                         if (active && (busy != null || error != null || message != null)) {
                             item(key = "status") {
-                                SettingsGroup("Status", wide) {
+                                SettingsGroup("Status", wide.animateItem()) {
                                     val b = busy
                                     if (b != null) SettingRow(
                                         b, icon = Icons.Download,
@@ -547,7 +547,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                             }
                         }
                         item(key = "game") {
-                            SettingsGroup("Game", wide) {
+                            SettingsGroup("Game", wide.animateItem()) {
                                 if (pageGame == null) SettingRow("Game not found", detail = "Add the game to your library or choose its folder", icon = Icons.Package)
                                 else SettingRow(pageGame.name, icon = Icons.Package, value = "Selected", detail = pageGame.program?.parentFile?.absolutePath)
                                 SettingRow(
@@ -571,7 +571,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                         }
                         if (pageLoading) {
                             item(key = "tool-loading") {
-                                SettingsGroup("Tool", wide) {
+                                SettingsGroup("Tool", wide.animateItem()) {
                                     LoadingRow("Loading ${tool.title}…", icon = Icons.Package)
                                     repeat(3) { SkeletonRow() }
                                 }
@@ -583,7 +583,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                         val activeLists = activePage?.lists ?: desc?.lists ?: emptyList()
                         if (desc != null && pageId == null && desc.pages.isNotEmpty()) {
                             item(key = "pages") {
-                                SettingsGroup("Pages", wide) {
+                                SettingsGroup("Pages", wide.animateItem()) {
                                     for (page in desc.pages) SettingRow(
                                         page.title, icon = Icons.Folder, detail = "Open page",
                                         onClick = if (active) ({ openedPage = page.id }) else null,
@@ -594,7 +594,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                         if (desc != null) {
                             for ((index, section) in activeSections.withIndex()) {
                                 item(key = "section:$index:${section.title}") {
-                                    SettingsGroup(section.title, wide) {
+                                    SettingsGroup(section.title, wide.animateItem()) {
                                         if (pageFolder == null || pagePlugin == null) {
                                             SettingRow("Waiting for game folder and tool...", detail = error ?: "Set the game location first")
                                         } else for (row in section.rows) {
@@ -639,7 +639,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                         }
                         for (listModel in activeLists) {
                             item(key = "list:${listModel.id}") {
-                                SettingsGroup(listModel.title, wide) {
+                                SettingsGroup(listModel.title, wide.animateItem()) {
                                     val listItemsFor = pageLists[listModel.id].orEmpty()
                                     if (listItemsFor.isEmpty()) SettingRow(listModel.emptyText, icon = Icons.Package)
                                     else for (item in listItemsFor) {
@@ -671,7 +671,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                         }
                         if (active && logs.isNotEmpty()) {
                             item(key = "logs") {
-                                SettingsGroup("Plugin logs", wide) {
+                                SettingsGroup("Plugin logs", wide.animateItem()) {
                                     SettingRow("Export plugin log", icon = Icons.Download,
                                         detail = "${logs.size} line(s)",
                                         onClick = {
@@ -684,7 +684,7 @@ fun ModManagerScreen(model: LibraryViewModel, host: Host) {
                             }
                         }
                         item(key = "mods") {
-                            SettingsGroup("Installed mods", wide) {
+                            SettingsGroup("Installed mods", wide.animateItem()) {
                                 when {
                                     pageLoading -> {
                                         LoadingRow("Loading mods…", icon = Icons.Package)

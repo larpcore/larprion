@@ -3,6 +3,14 @@ package com.orion.emu.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -779,6 +787,20 @@ fun ThemeBackground(config: ThemeConfig) {
             builder.build()
         }
     }
+    // Animations follow the system scale; battery saver keeps the wallpaper still.
+    val alive = remember(context) {
+        val scale = runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f)
+        val saver = runCatching { context.getSystemService(PowerManager::class.java).isPowerSaveMode }.getOrDefault(false)
+        scale > 0f && !saver
+    }
+    val drift = if (alive && ((config.customBackground && file != null && request != null) || config.gradientBackground)) {
+        val ambient = rememberInfiniteTransition(label = "background_ambient")
+        ambient.animateFloat(
+            0f, 1f,
+            infiniteRepeatable(tween(26_000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "background_drift",
+        )
+    } else null
     // Paint the chosen background colour underneath everything: an image that is still loading, or that cannot
     // be decoded, must never leave the page transparent or stuck on a stale colour.
     Box(Modifier.fillMaxSize().background(config.backgroundColor)) {
@@ -790,19 +812,32 @@ fun ThemeBackground(config: ThemeConfig) {
                         model = request, contentDescription = null, contentScale = ContentScale.Crop,
                         onError = { failed = true },
                         modifier = Modifier.fillMaxSize()
-                            .graphicsLayer { scaleX = config.backgroundZoom; scaleY = config.backgroundZoom }
+                            .graphicsLayer {
+                                val motion = drift?.value ?: 0.5f
+                                val zoom = config.backgroundZoom * (1.015f + 0.035f * motion)
+                                scaleX = zoom; scaleY = zoom
+                                translationX = (motion - 0.5f) * 16.dp.toPx()
+                                translationY = (0.5f - motion) * 12.dp.toPx()
+                            }
                             .then(if (blurred) Modifier.blur(config.backgroundBlurDp.dp) else Modifier),
                     )
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = config.backgroundDim)))
                 }
             }
-            config.gradientBackground -> Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(config.backgroundColor.lightened(0.08f), config.backgroundColor, config.accentColor.copy(alpha = 0.16f)),
+            config.gradientBackground -> {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val shift = drift?.value ?: 0.5f
+                        val k = 1.02f + 0.03f * shift
+                        scaleX = k; scaleY = k
+                        translationY = (shift - 0.5f) * -18.dp.toPx()
+                    }.background(
+                        Brush.verticalGradient(
+                            listOf(config.backgroundColor.lightened(0.08f), config.backgroundColor, config.accentColor.copy(alpha = 0.16f)),
+                        ),
                     ),
-                ),
-            )
+                )
+            }
         }
     }
 }
@@ -854,9 +889,9 @@ private fun ColorPicker(title: String, icon: androidx.compose.ui.graphics.vector
             QuickColors.forEach { argb ->
                 val c = Color(argb)
                 Box(
-                    Modifier.size(32.dp).clip(CircleShape).background(c)
-                        .border(if (c == color.copy(alpha = 1f)) 2.dp else 1.dp, if (c == color.copy(alpha = 1f)) Color.White else Color(0x33FFFFFF), CircleShape)
-                        .clickable { emit(c) },
+                    Modifier.size(32.dp).pressable(scale = 0.84f) { emit(c) }
+                        .clip(CircleShape).background(c)
+                        .border(if (c == color.copy(alpha = 1f)) 2.dp else 1.dp, if (c == color.copy(alpha = 1f)) Color.White else Color(0x33FFFFFF), CircleShape),
                 )
             }
         }
