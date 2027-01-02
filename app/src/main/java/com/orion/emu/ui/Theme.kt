@@ -34,7 +34,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -965,6 +967,7 @@ private fun Material3RolePreview(modifier: Modifier = Modifier) {
 
 /** Wrapping Material 3 choice chips for lists too long for a single segmented row. */
 @OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current
@@ -980,8 +983,10 @@ private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) ->
                     if (index != selected) Feel.play(view, Feel.Cue.SELECT) else Feel.play(view, Feel.Cue.TAP)
                     onSelect(index)
                 },
-                modifier = Modifier.padFocus(cornerRadius = 12.dp),
                 label = { Text(option, style = MaterialTheme.typography.labelLarge, maxLines = 1) },
+                shapes = FilterChipDefaults.shapes(),
+                colors = FilterChipDefaults.filterChipColors(),
+                modifier = Modifier.padFocus(cornerRadius = 12.dp),
             )
         }
     }

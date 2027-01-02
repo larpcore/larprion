@@ -109,6 +109,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import com.orion.emu.i18n.Text
 import com.orion.emu.i18n.Tr
@@ -236,7 +238,7 @@ fun OrionTheme(content: @Composable () -> Unit) {
         LocalTheme provides theme,
         LocalCard provides theme.cardColor,
     ) {
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = resolved.material3,
         typography = base.copy(
             displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = if (Tr.current.rtl) 0.sp else (-0.7).sp, fontSize = 28.sp, lineHeight = 34.sp),
@@ -414,13 +416,14 @@ fun Modifier.padFocus(enabled: Boolean = true, ring: Color = Amber, cornerRadius
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AccentButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val view = LocalView.current
     Button(
         onClick = { Feel.play(view, Feel.Cue.TAP); onClick() }, enabled = enabled,
         modifier = modifier.padFocus(enabled = enabled),
-        shape = RoundedCornerShape(20.dp),
+        shapes = ButtonDefaults.shapes(),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -447,6 +450,7 @@ fun ButtonRow(content: @Composable RowScope.() -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Ink, enabled: Boolean = true, onArt: Boolean = false, onClick: () -> Unit) {
     val view = LocalView.current
@@ -454,7 +458,7 @@ fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? 
     OutlinedButton(
         onClick = { Feel.play(view, Feel.Cue.TAP); onClick() }, enabled = enabled,
         modifier = modifier.padFocus(enabled = enabled),
-        shape = RoundedCornerShape(20.dp),
+        shapes = ButtonDefaults.shapes(),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = if (onArt) OnArtChip else Color.Transparent,
             contentColor = when {
@@ -476,12 +480,14 @@ fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? 
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink, size: Dp = 40.dp, onArt: Boolean = false, onClick: () -> Unit) {
     val view = LocalView.current
     FilledTonalIconButton(
         onClick = { Feel.play(view, Feel.Cue.TAP); onClick() },
         modifier = modifier.size(size).padFocus(cornerRadius = size / 2),
+        shapes = IconButtonDefaults.shapes(),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
             containerColor = if (onArt) OnArtChip else MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = when {
