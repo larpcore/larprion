@@ -9,27 +9,38 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,8 +50,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.orion.emu.contents.AdrenotoolsManager
 import com.orion.emu.container.Container
 import com.orion.emu.container.ContainerManager
@@ -65,16 +81,30 @@ import java.util.zip.ZipFile
 /** One place the manager can start in: a label and the folder it opens. */
 private class Location(val label: String, val detail: String, val dir: File)
 
-private fun locationsOf(host: Host, preferredContainer: Int?): List<Location> = buildList {
-    val storage = android.os.Environment.getExternalStorageDirectory()
-    if (storage != null) add(Location("Phone storage", "The phone's shared folders", storage))
+/** One row of a folder, with the disk checks already done off the main thread. */
+private class FileEntry(
+    val file: File,
+    val isDirectory: Boolean,
+    val size: Long,
+    val lastModified: Long,
+    val kind: FileKind,
+)
+
+private class FilesPlaces(val preferred: Container?, val containers: List<Container>, val locations: List<Location>)
+
+private fun loadPlaces(host: Host, preferredContainer: Int): FilesPlaces {
     val containers = runCatching { ContainerManager(host.activity).containers }.getOrDefault(emptyList())
-    for (container in containers) {
-        add(Location("${container.name} · C:", "The container's own drive", File(container.rootDir, ".wine/drive_c")))
-        DosPaths.parse(container.drives).forEach { drive ->
-            if (drive.target.isNotEmpty()) add(Location("${container.name} · ${drive.letter}:", "A mapped Android folder", File(drive.target)))
+    val locations = buildList {
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        if (storage != null) add(Location("Phone storage", "The phone's shared folders", storage))
+        for (container in containers) {
+            add(Location("${container.name} · C:", "The container's own drive", File(container.rootDir, ".wine/drive_c")))
+            DosPaths.parse(container.drives).forEach { drive ->
+                if (drive.target.isNotEmpty()) add(Location("${container.name} · ${drive.letter}:", "A mapped Android folder", File(drive.target)))
+            }
         }
     }
+    return FilesPlaces(containers.firstOrNull { it.id == preferredContainer }, containers, locations)
 }
 
 /** Everything a clipboard holds: files to move or copy, and whether a paste moves them. */
@@ -285,19 +315,154 @@ private suspend fun extract(file: File): String = withContext(Dispatchers.IO) {
     return@withContext ""
 }
 
+/** How the current folder is ordered; folders always stay above files. */
+private enum class SortOrder(val label: String) {
+    NAME_ASC("Name A–Z"),
+    NAME_DESC("Name Z–A"),
+    SIZE_ASC("Smallest first"),
+    SIZE_DESC("Largest first"),
+    NEWEST("Newest first"),
+    OLDEST("Oldest first"),
+    TYPE_ASC("Type A–Z"),
+    TYPE_DESC("Type Z–A"),
+}
+
+private fun comparatorFor(order: SortOrder): Comparator<FileEntry> {
+    val byName = Comparator<FileEntry> { a, b -> a.file.name.compareTo(b.file.name, ignoreCase = true) }
+    val bySize = Comparator<FileEntry> { a, b -> a.size.compareTo(b.size) }
+    val byTime = Comparator<FileEntry> { a, b -> a.lastModified.compareTo(b.lastModified) }
+    val byType = Comparator<FileEntry> { a, b ->
+        val at = a.file.extension.lowercase()
+        val bt = b.file.extension.lowercase()
+        if (at == bt) a.file.name.compareTo(b.file.name, ignoreCase = true) else at.compareTo(bt)
+    }
+    val chosen = when (order) {
+        SortOrder.NAME_ASC -> byName
+        SortOrder.NAME_DESC -> byName.reversed()
+        SortOrder.SIZE_ASC -> bySize
+        SortOrder.SIZE_DESC -> bySize.reversed()
+        SortOrder.NEWEST -> byTime.reversed()
+        SortOrder.OLDEST -> byTime
+        SortOrder.TYPE_ASC -> byType
+        SortOrder.TYPE_DESC -> byType.reversed()
+    }
+    return Comparator { a, b ->
+        if (a.isDirectory != b.isDirectory) {
+            if (a.isDirectory) -1 else 1
+        } else chosen.compare(a, b)
+    }
+}
+
+private val ImageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
+private val VideoExtensions = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp")
+private val AudioExtensions = setOf("mp3", "ogg", "wav", "flac", "m4a", "aac", "opus")
+private val TextExtensions = setOf("txt", "md", "json", "xml", "ini", "cfg", "conf", "log", "csv", "yml", "yaml", "toml", "sh", "bat", "reg", "lua", "js", "kt", "java", "c", "h", "cpp")
+
+private fun isImage(file: File) = file.extension.lowercase() in ImageExtensions
+private fun isVideo(file: File) = file.extension.lowercase() in VideoExtensions
+private fun isAudio(file: File) = file.extension.lowercase() in AudioExtensions
+private fun isTextFile(file: File) = file.extension.lowercase() in TextExtensions
+
+private fun humanSize(context: android.content.Context, bytes: Long): String =
+    if (bytes <= 0L) "0 B" else android.text.format.Formatter.formatShortFileSize(context, bytes)
+
+private fun categoryName(file: File): String {
+    val ext = file.extension.lowercase()
+    return when {
+        isImage(file) -> "Image"
+        isVideo(file) -> "Video"
+        isAudio(file) -> "Audio"
+        isTextFile(file) -> "Text"
+        ext.isNotEmpty() -> "${ext.uppercase()} file"
+        else -> "File"
+    }
+}
+
+private fun rowIcon(entry: FileEntry) = when {
+    entry.isDirectory -> Icons.Folder
+    entry.kind == FileKind.DRIVER || entry.kind == FileKind.PACKAGE || entry.kind == FileKind.PACK ||
+        entry.kind == FileKind.ARCHIVE || entry.kind == FileKind.WRAPPER_ZIP || entry.kind == FileKind.PACK_ZIP -> Icons.Package
+    isImage(entry.file) -> Icons.Picture
+    isVideo(entry.file) -> Icons.Film
+    isAudio(entry.file) -> Icons.Note
+    else -> Icons.File
+}
+
+private class TextPreview(val text: String?, val binary: Boolean, val truncated: Boolean)
+
+/** Reads the start of a text-like file for the preview, refusing binaries and huge files. */
+private fun readPreview(file: File): TextPreview {
+    val limit = 64 * 1024
+    val buf = ByteArray(limit)
+    val read = runCatching {
+        file.inputStream().use { input ->
+            var total = 0
+            while (total < limit) {
+                val n = input.read(buf, total, limit - total)
+                if (n < 0) break
+                total += n
+            }
+            total
+        }
+    }.getOrDefault(0)
+    if (read <= 0) return TextPreview("", false, false)
+    var odd = 0
+    for (i in 0 until read) {
+        val b = buf[i].toInt() and 0xFF
+        if (b == 0) return TextPreview(null, true, false)
+        if (b < 9 || (b in 14..31 && b != 27)) odd++
+    }
+    if (odd > read / 10) return TextPreview(null, true, false)
+    val text = String(buf, 0, read, Charsets.UTF_8)
+    return TextPreview(text, false, file.length() > limit)
+}
+
+private class FileInfo(
+    val file: File,
+    val directory: Boolean,
+    val size: Long,
+    val modified: Long,
+    val canRead: Boolean,
+    val canWrite: Boolean,
+    val items: Int,
+)
+
+private fun inspectFile(file: File): FileInfo {
+    var total = if (file.isDirectory) 0L else file.length()
+    var count = 0
+    if (file.isDirectory) {
+        runCatching {
+            file.walkTopDown().forEach { child ->
+                if (child != file) {
+                    count++
+                    if (!child.isDirectory) total += child.length()
+                }
+            }
+        }
+    }
+    return FileInfo(file, file.isDirectory, total, file.lastModified(), file.canRead(), file.canWrite(), count)
+}
+
 @Composable
 fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
-    val container = remember(preferredContainer) {
-        runCatching { ContainerManager(host.activity).getContainerById(preferredContainer) }.getOrNull()
-    }
-    val locations = remember(container) { locationsOf(host, preferredContainer) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    var current by remember { mutableStateOf<File?>(container?.let { File(it.rootDir, ".wine/drive_c") }) }
+    val storage = remember { android.os.Environment.getExternalStorageDirectory()?.let { Location("Phone storage", "The phone's shared folders", it) } }
+    var places by remember(preferredContainer) { mutableStateOf(FilesPlaces(null, emptyList(), listOfNotNull(storage))) }
+    var loaded by remember(preferredContainer) { mutableStateOf(false) }
+    var current by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(preferredContainer) {
+        val found = withContext(Dispatchers.IO) { loadPlaces(host, preferredContainer) }
+        places = found
+        loaded = true
+        if (current == null && found.preferred != null) current = File(found.preferred.rootDir, ".wine/drive_c")
+    }
+    val locations = places.locations
     var clip by remember { mutableStateOf<Clip?>(null) }
     var confirmDelete by remember { mutableStateOf<List<File>>(emptyList()) }
     var renaming by remember { mutableStateOf<File?>(null) }
     var preview by remember { mutableStateOf<File?>(null) }
+    var properties by remember { mutableStateOf<File?>(null) }
     var installAsk by remember { mutableStateOf<Pair<FileKind, File>?>(null) }
     var zipScan by remember { mutableStateOf<ZipScan?>(null) }
     var packageAsk by remember { mutableStateOf<Packages.Unpacked?>(null) }
@@ -308,20 +473,106 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     var busy by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    var sortOrder by remember { mutableStateOf(SortOrder.NAME_ASC) }
+    var sortDialog by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<Map<String, File>>(emptyMap()) }
 
     fun refresh() { tick++ }
 
-    val entries by produceState<List<File>?>(null, current, tick) {
+    val entries by produceState<Result<List<FileEntry>>?>(null, current, tick) {
         val dir = current
         value = if (dir == null) null else withContext(Dispatchers.IO) {
             runCatching {
-                dir.listFiles().orEmpty().sortedWith(compareBy<File> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-            }.getOrNull()
+                dir.listFiles().orEmpty().map { file ->
+                    val isDir = file.isDirectory
+                    FileEntry(
+                        file = file,
+                        isDirectory = isDir,
+                        size = if (isDir) 0L else file.length(),
+                        lastModified = file.lastModified(),
+                        kind = if (isDir) FileKind.PLAIN else kindOf(file),
+                    )
+                }
+            }
         }
     }
+    val allEntries = entries?.getOrNull().orEmpty()
+    val loadFailure = entries?.exceptionOrNull()
+    val visibleEntries = remember(allEntries, query, showHidden, sortOrder) {
+        val needle = query.trim()
+        allEntries
+            .filter { showHidden || !it.file.name.startsWith(".") }
+            .filter { needle.isEmpty() || it.file.name.contains(needle, ignoreCase = true) }
+            .sortedWith(comparatorFor(sortOrder))
+    }
+    val selectedFiles = selected.values.toList()
 
     fun go(file: File?) {
         current = file?.takeIf { it.isDirectory && underAny(it, locations.map { l -> l.dir }) }
+        selected = emptyMap()
+        query = ""
+    }
+
+    fun goUp() {
+        val dir = current ?: return
+        go(dir.parentFile?.takeIf { underAny(it, locations.map { l -> l.dir }) })
+    }
+
+    fun select(file: File) {
+        val path = file.absolutePath
+        selected = if (path in selected) selected - path else selected + (path to file)
+    }
+
+    fun pasteInto(dir: File, task: Clip) {
+        if (busy != null) return
+        busy = if (task.cut) "Moving…" else "Copying…"
+        scope.launch {
+            val (problems, failed) = withContext(Dispatchers.IO) {
+                val trouble = mutableListOf<String>()
+                var hadFailure = false
+                for (f in task.files) {
+                    if (!f.exists()) {
+                        hadFailure = true
+                        trouble += "${f.name} no longer exists"
+                        continue
+                    }
+                    val target = File(dir, f.name)
+                    val from = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+                    val to = runCatching { target.canonicalPath }.getOrDefault(target.absolutePath)
+                    if (from == to) continue
+                    if (f.isDirectory && to.startsWith(from + File.separator)) {
+                        hadFailure = true
+                        trouble += "Cannot paste ${f.name} inside itself"
+                        continue
+                    }
+                    if (target.exists()) {
+                        hadFailure = true
+                        trouble += "${f.name} already exists here"
+                        continue
+                    }
+                    val copied = runCatching { copyTo(f, target) }.isSuccess
+                    if (!copied) {
+                        hadFailure = true
+                        trouble += "Could not copy ${f.name}"
+                        continue
+                    }
+                    if (task.cut) {
+                        val removed = runCatching { if (f.isDirectory) f.deleteRecursively() else f.delete() }.getOrDefault(false)
+                        if (!removed) {
+                            hadFailure = true
+                            trouble += "Copied ${f.name}, but could not remove the original"
+                        }
+                    }
+                }
+                trouble to hadFailure
+            }
+            busy = null
+            message = problems.takeIf { it.isNotEmpty() }?.joinToString("\n")
+            if (task.cut && !failed) clip = null
+            refresh()
+        }
     }
 
     fun closeInstall() {
@@ -371,9 +622,20 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
         }
     }
 
-    // back leaves a dialog first, then the folder, and only then the screen
-    BackHandler(enabled = sheetFor != null || installAsk != null || packageAsk != null || runAsk != null || confirmDelete.isNotEmpty() || renaming != null || preview != null || creatingFolder || current != null) {
+    fun openFile(entry: FileEntry) {
+        val file = entry.file
+        when (entry.kind) {
+            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> askInstall(file)
+            FileKind.RUN -> if (file.extension.equals("reg", true)) preview = file else runAsk = file
+            FileKind.PLAIN -> if (entry.isDirectory) go(file) else preview = file
+        }
+    }
+
+    // back leaves a dialog first, then a selection, then the folder, and only then the screen
+    BackHandler(enabled = sortDialog || properties != null || sheetFor != null || installAsk != null || packageAsk != null || runAsk != null || confirmDelete.isNotEmpty() || renaming != null || preview != null || creatingFolder || selected.isNotEmpty() || current != null) {
         when {
+            sortDialog -> sortDialog = false
+            properties != null -> properties = null
             sheetFor != null -> sheetFor = null
             packageAsk != null -> {
                 packageAsk = null
@@ -385,7 +647,8 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
             renaming != null -> renaming = null
             preview != null -> preview = null
             creatingFolder -> creatingFolder = false
-            current != null -> current = current?.parentFile?.takeIf { underAny(it, locations.map { l -> l.dir }) }
+            selected.isNotEmpty() -> selected = emptyMap()
+            current != null -> goUp()
         }
     }
 
@@ -401,79 +664,200 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     val wide = Modifier.widthIn(max = 620.dp)
     val list = rememberLazyListState()
     val title = current?.name ?: "Files"
+    val parent = current?.parentFile?.takeIf { underAny(it, locations.map { l -> l.dir }) }
 
     PinnedPage(page, scrolled = { list.canScrollBackward }, header = {
-        ScreenTitle(title, subtitle = current?.path ?: "The phone and the containers' drives", modifier = wide,
-            onBack = { current = current?.parentFile?.takeIf { underAny(it, locations.map { l -> l.dir }) } ?: run { if (current == null) model.back(); null } })
+        ScreenTitle(
+            title,
+            subtitle = current?.path ?: "The phone and the containers' drives",
+            modifier = wide,
+            tally = selected.size.takeIf { it > 0 }?.toString(),
+            onBack = {
+                when {
+                    selected.isNotEmpty() -> selected = emptyMap()
+                    current != null -> goUp()
+                    else -> model.back()
+                }
+            },
+            actions = {
+                if (current != null) {
+                    if (selected.isNotEmpty()) RoundButton(Icons.Close, "Clear selection", tint = Amber) { selected = emptyMap() }
+                    RoundButton(Icons.Sync, "Refresh") { refresh() }
+                    RoundButton(Icons.Sliders, "Sort") { sortDialog = true }
+                }
+            },
+        )
     }) { inner ->
         Box(Modifier.fillMaxSize()) {
-        AnimatedContent(
-            current, Modifier.fillMaxSize(),
-            transitionSpec = {
-                (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300)) { it / 24 }) togetherWith fadeOut(tween(90))
-            },
-            label = "files",
-        ) { folder ->
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner,
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            item {
-                SettingsGroup(if (folder == null) "Places" else folder?.path ?: "", wide) {
-                    when {
-                        folder == null -> for (place in locations) SettingRow(place.label, icon = if (place.label.contains("·")) Icons.Folder else Icons.Memory, detail = place.detail, value = place.dir.path, onClick = { go(place.dir) })
-                        else -> {
-                            SettingRow("New folder", icon = Icons.Add, onClick = { creatingFolder = true })
-                            val shown = entries
-                            when {
-                                shown == null -> CircularProgressIndicator(Modifier.padding(14.dp), color = Amber, strokeWidth = 2.dp)
-                                shown.isEmpty() -> SettingRow("Empty folder", icon = Icons.Package)
-                                else -> for (file in shown) FileRow(file,
+            AnimatedContent(
+                current, Modifier.fillMaxSize(),
+                transitionSpec = {
+                    (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300)) { it / 24 }) togetherWith fadeOut(tween(90))
+                },
+                label = "files",
+            ) { folder ->
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(if (folder == null) 18.dp else 10.dp)) {
+                    if (folder == null) {
+                        item(key = "places") {
+                            SettingsGroup("Places", wide) {
+                                for (place in locations) {
+                                    SettingRow(
+                                        place.label,
+                                        icon = if (place.label.contains("·")) Icons.Folder else Icons.Memory,
+                                        detail = place.detail,
+                                        value = place.dir.path,
+                                        onClick = { go(place.dir) },
+                                    )
+                                }
+                                if (!loaded) {
+                                    SettingRow("Looking for containers…", icon = Icons.Sync, trailing = {
+                                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber)
+                                    })
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "toolbar") {
+                            SettingsGroup(folder.path, wide) {
+                                if (parent != null) {
+                                    SettingRow("Parent folder", icon = Icons.Up, detail = parent.path, onClick = { go(parent) })
+                                }
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    GlassField(query, { query = it }, "Search this folder", Modifier.fillMaxWidth(), icon = Icons.Search)
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    GlassButton("Sort: ${sortOrder.label}", icon = Icons.Sliders) { sortDialog = true }
+                                    GlassButton(if (showHidden) "Hidden: shown" else "Hidden: off", icon = if (showHidden) Icons.Eye else Icons.EyeOff) {
+                                        showHidden = !showHidden
+                                    }
+                                    GlassButton("New folder", icon = Icons.Add) { creatingFolder = true }
+                                    GlassButton("Refresh", icon = Icons.Sync) { refresh() }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                            }
+                        }
+                        clip?.let { task ->
+                            item(key = "clipboard") {
+                                SettingsGroup("Clipboard", wide) {
+                                    SettingRow(
+                                        if (task.files.size == 1) task.files[0].name else "${task.files.size} items",
+                                        icon = if (task.cut) Icons.Move else Icons.Copy,
+                                        detail = if (task.cut) "Cut — paste into this folder to move here" else "Copied — paste into this folder to copy here",
+                                        trailing = { GlassButton("Cancel") { clip = null } },
+                                    )
+                                }
+                            }
+                        }
+                        if (selectedFiles.isNotEmpty()) {
+                            item(key = "selection") {
+                                SettingsGroup("${selectedFiles.size} selected", wide) {
+                                    SettingRow("Copy", icon = Icons.Copy, detail = "Pick another folder and paste", onClick = {
+                                        clip = Clip(selectedFiles, false)
+                                        selected = emptyMap()
+                                    })
+                                    SettingRow("Cut", icon = Icons.Move, detail = "Pick another folder and paste to move", onClick = {
+                                        clip = Clip(selectedFiles, true)
+                                        selected = emptyMap()
+                                    })
+                                    SettingRow("Select all shown", icon = Icons.Check, onClick = {
+                                        selected = visibleEntries.associate { it.file.absolutePath to it.file }
+                                    })
+                                    if (selectedFiles.size == 1) {
+                                        SettingRow("Properties", icon = Icons.About, onClick = { properties = selectedFiles[0]; selected = emptyMap() })
+                                    }
+                                    SettingRow("Delete", icon = Icons.Trash, onClick = { confirmDelete = selectedFiles })
+                                }
+                            }
+                        }
+                        item(key = "summary") {
+                            SettingsGroup(null, wide) {
+                                when {
+                                    loadFailure != null -> SettingRow("Could not read this folder", icon = Icons.Block, detail = loadFailure.message ?: "Permission may be needed")
+                                    entries == null -> SettingRow("Reading folder…", icon = Icons.Folder, trailing = {
+                                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber)
+                                    })
+                                    visibleEntries.isEmpty() -> SettingRow(
+                                        when {
+                                            query.isNotBlank() -> "No matches for \"${query.trim()}\""
+                                            allEntries.isNotEmpty() && !showHidden -> "Nothing shown (hidden files are off)"
+                                            else -> "Empty folder"
+                                        },
+                                        icon = Icons.Package,
+                                    )
+                                    else -> SettingRow(
+                                        "${visibleEntries.size} item${if (visibleEntries.size == 1) "" else "s"}",
+                                        icon = Icons.Lines,
+                                        detail = if (query.isNotBlank()) "Filtered from ${allEntries.size}" else null,
+                                    )
+                                }
+                            }
+                        }
+                        items(visibleEntries, key = { it.file.absolutePath }) { entry ->
+                            val file = entry.file
+                            val path = file.absolutePath
+                            val picked = path in selected
+                            SettingsGroup(null, wide) {
+                                FileRow(
+                                    entry,
+                                    selected = picked,
                                     onTap = {
-                                        when (kindOf(file)) {
-                                            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> askInstall(file)
-                                            FileKind.RUN -> if (file.extension.equals("reg", true)) preview = file else runAsk = file
-                                            FileKind.PLAIN -> if (file.isDirectory) go(file) else preview = file
-                                        }
+                                        if (selected.isNotEmpty()) select(file) else openFile(entry)
                                     },
-                                    onMenu = { sheetFor = file })
+                                    onMenu = {
+                                        if (selected.isEmpty()) selected = mapOf(path to file) else select(file)
+                                    },
+                                )
                             }
                         }
                     }
                 }
             }
-        }
-        }
-        if (clip != null && current != null) AccentButton(
-            "Paste", icon = Icons.Download,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
-        ) {
-            val task = clip; val dir = current
-            if (task != null && dir != null) work("Pasting…", {
-                var trouble = ""
-                for (f in task.files) {
-                    val target = File(dir, f.name)
-                    if (runCatching { target.canonicalPath == f.canonicalPath }.getOrDefault(false)) continue
-                    runCatching { copyTo(f, dir) }.onFailure { trouble = it.message ?: "" }
+            if (clip != null && current != null) {
+                AccentButton(
+                    "Paste here", icon = Icons.Download,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp),
+                ) {
+                    val task = clip
+                    val dir = current
+                    if (task != null && dir != null) pasteInto(dir, task)
                 }
-                if (task.cut) for (f in task.files) runCatching { f.deleteRecursively() }
-                if (task.cut) clip = null
-                trouble
-            })
-        }
+            }
         }
     }
 
     sheetFor?.let { file ->
-        val kind = kindOf(file)
+        val kind = if (file.isDirectory) FileKind.PLAIN else kindOf(file)
         GlassDialog(file.name, { sheetFor = null }) {
-            SettingRow("Copy", icon = Icons.Download, onClick = { clip = Clip(listOf(file), false); sheetFor = null })
-            SettingRow("Cut", icon = Icons.Sync, onClick = { clip = Clip(listOf(file), true); sheetFor = null })
-            SettingRow("Preview", icon = Icons.Eye, onClick = { sheetFor = null; preview = file })
+            SettingRow("Copy", icon = Icons.Copy, onClick = { clip = Clip(listOf(file), false); sheetFor = null })
+            SettingRow("Cut", icon = Icons.Move, onClick = { clip = Clip(listOf(file), true); sheetFor = null })
+            SettingRow("Rename", icon = Icons.Pencil, onClick = { sheetFor = null; renaming = file })
+            SettingRow("Properties", icon = Icons.About, onClick = { sheetFor = null; properties = file })
+            if (!file.isDirectory) SettingRow("Preview", icon = Icons.Eye, onClick = { sheetFor = null; preview = file })
             if (kind == FileKind.RUN) SettingRow("Run in a container", icon = Icons.Play, onClick = { sheetFor = null; runAsk = file })
             if (kind == FileKind.DRIVER || kind == FileKind.PACKAGE || kind == FileKind.PACK || kind == FileKind.ARCHIVE)
                 SettingRow("Install or extract", icon = Icons.Package, onClick = { sheetFor = null; askInstall(file) })
-            SettingRow("Rename", icon = Icons.Pencil, onClick = { sheetFor = null; renaming = file })
             SettingRow("Delete", icon = Icons.Trash, onClick = { sheetFor = null; confirmDelete = listOf(file) })
         }
+    }
+
+    if (sortDialog) {
+        ChoiceDialog(
+            "Sort by", SortOrder.entries, sortOrder, { sortDialog = false },
+            detail = { order ->
+                when (order) {
+                    SortOrder.NAME_ASC, SortOrder.NAME_DESC -> "Folders first, then by name"
+                    SortOrder.SIZE_ASC, SortOrder.SIZE_DESC -> "Folders first, then by file size"
+                    SortOrder.NEWEST, SortOrder.OLDEST -> "Folders first, then by modified date"
+                    SortOrder.TYPE_ASC, SortOrder.TYPE_DESC -> "Folders first, then by file type"
+                }
+            },
+            onPick = { sortOrder = it; sortDialog = false },
+        )
     }
 
     packageAsk?.let { unpacked ->
@@ -496,7 +880,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                 detail = unpacked.outside.take(3).joinToString(", "),
             )
             if (source != null) SettingRow(
-                "Size", value = android.text.format.Formatter.formatShortFileSize(host.activity, source.length()),
+                "Size", value = humanSize(context, source.length()),
                 icon = Icons.Memory, detail = source.parent,
             )
             ButtonRow {
@@ -515,7 +899,6 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     }
 
     installAsk?.let { (kind, file) ->
-        val context = host.activity
         val scan = zipScan
         GlassDialog("Install ${file.name}", { closeInstall() }) {
             SettingRow("Kind", value = when (kind) {
@@ -535,7 +918,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                 FileKind.ARCHIVE -> "Extracted into a folder next to it"
                 else -> null
             })
-            SettingRow("Size", value = android.text.format.Formatter.formatShortFileSize(context, file.length()), icon = Icons.Memory, detail = file.parent)
+            SettingRow("Size", value = humanSize(context, file.length()), icon = Icons.Memory, detail = file.parent)
             when (kind) {
                 FileKind.DRIVER -> {
                     if (scan == null) SettingRow("Looking inside…", icon = Icons.Search, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) })
@@ -555,7 +938,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                 FileKind.WRAPPER_ZIP -> {
                     SettingRow(
                         "Wrapper library", value = scan?.libraryName ?: "libvulkan_wrapper.so", icon = Icons.Package,
-                        detail = android.text.format.Formatter.formatShortFileSize(context, scan?.librarySize ?: 0),
+                        detail = humanSize(context, scan?.librarySize ?: 0),
                     )
                     SettingRow("Goes to", value = wrapperZipPackId(file.name), icon = Icons.Folder, detail = "Chosen later under Driver › Wrapper")
                 }
@@ -571,7 +954,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
                 FileKind.ARCHIVE -> {
                     if (scan != null) SettingRow(
                         "Contents", value = "${scan.entries} files", icon = Icons.Folder,
-                        detail = android.text.format.Formatter.formatShortFileSize(context, scan.total) + " unpacked",
+                        detail = humanSize(context, scan.total) + " unpacked",
                     )
                 }
                 else -> {}
@@ -600,7 +983,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     runAsk?.let { file ->
         GlassDialog("Run in a container", { runAsk = null }) {
             Text("Which container should start \"${file.name}\"? Windows files only run inside one.", Modifier.padding(6.dp), color = Ink, style = MaterialTheme.typography.bodyMedium)
-            for (c in runCatching { ContainerManager(host.activity).containers }.getOrDefault(emptyList())) {
+            for (c in places.containers) {
                 SettingRow(c.name, icon = Icons.Folder, onClick = {
                     runAsk = null
                     runCatching { model.library.launchProgram(host.activity, c.id, file, file.name) }
@@ -622,34 +1005,74 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
         }
     }
 
-    confirmDelete.forEach { file ->
-        GlassDialog("Delete ${file.name}", { confirmDelete = emptyList() }, actions = {
-            ButtonRow {
-                GlassButton("Cancel", onClick = { confirmDelete = emptyList() })
-                AccentButton("Delete", onClick = {
-                    confirmDelete = emptyList()
-                    work("Deleting ${file.name}…", {
-                        val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
-                        if (ok) "" else "Could not delete ${file.name}"
+    if (confirmDelete.isNotEmpty()) {
+        val targets = confirmDelete
+        GlassDialog(
+            if (targets.size == 1) "Delete ${targets[0].name}" else "Delete ${targets.size} items",
+            { confirmDelete = emptyList() },
+            actions = {
+                ButtonRow {
+                    GlassButton("Cancel", onClick = { confirmDelete = emptyList() })
+                    AccentButton("Delete", onClick = {
+                        confirmDelete = emptyList()
+                        selected = emptyMap()
+                        work(if (targets.size == 1) "Deleting ${targets[0].name}…" else "Deleting ${targets.size} items…", {
+                            val failed = targets.count { f ->
+                                !runCatching { if (f.isDirectory) f.deleteRecursively() else f.delete() }.getOrDefault(false)
+                            }
+                            if (failed == 0) "" else "Could not delete $failed item${if (failed == 1) "" else "s"}"
+                        })
                     })
-                })
-            }
-        }) {
-            Text(if (file.isDirectory) "Delete the folder \"${file.name}\" and everything in it?" else "Delete \"${file.name}\"?", Modifier.padding(6.dp), color = Ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+        ) {
+            Text(
+                if (targets.size == 1) {
+                    if (targets[0].isDirectory) "Delete the folder \"${targets[0].name}\" and everything in it?"
+                    else "Delete \"${targets[0].name}\"?"
+                } else "Delete these ${targets.size} items? Folders are deleted with everything in them.",
+                Modifier.padding(6.dp), color = Ink, style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
     renaming?.let { file ->
-        TextDialog("Rename", file.name, "New name", "Rename", { renaming = null }) { text ->
+        TextDialog(
+            "Rename", file.name, "New name", "Rename",
+            onDismiss = { renaming = null },
+            reject = { name ->
+                when {
+                    name.isBlank() -> "Enter a name"
+                    name.contains('/') -> "A name cannot contain /"
+                    name == "." || name == ".." -> "That name will not work here"
+                    !underAny(File(file.parentFile, name), locations.map { l -> l.dir }) -> "That name will not work here"
+                    File(file.parentFile, name).absolutePath != file.absolutePath && File(file.parentFile, name).exists() -> "Something with that name already exists"
+                    else -> null
+                }
+            },
+        ) { text ->
             renaming = null
             val target = File(file.parentFile, text.trim())
-            if (text.isNotBlank() && underAny(target, locations.map { l -> l.dir })) work("Renaming…", {
+            if (text.isNotBlank()) work("Renaming…", {
                 if (runCatching { file.renameTo(target) }.getOrDefault(false)) "" else "Could not rename it"
-            }) else message = "That name will not work here"
+            })
         }
     }
     if (creatingFolder) {
         val dir = current
-        TextDialog("New folder", "", "Name", "Create", { creatingFolder = false }) { text ->
+        TextDialog(
+            "New folder", "", "Name", "Create",
+            onDismiss = { creatingFolder = false },
+            reject = { name ->
+                when {
+                    dir == null || name.isBlank() -> null
+                    name.contains('/') -> "A name cannot contain /"
+                    name == "." || name == ".." -> "That name will not work here"
+                    !underAny(File(dir, name), locations.map { l -> l.dir }) -> "That name will not work here"
+                    File(dir, name).exists() -> "A folder with that name already exists"
+                    else -> null
+                }
+            },
+        ) { text ->
             creatingFolder = false
             if (dir == null || text.isBlank()) return@TextDialog
             work("Making the folder…", {
@@ -657,41 +1080,98 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
             })
         }
     }
-    preview?.let { file ->
-        val body by produceState<String?>(null, file) {
-            value = withContext(Dispatchers.IO) {
-                runCatching {
-                    val buf = ByteArray(6000)
-                    val read = file.inputStream().use { it.read(buf) }
-                    String(buf, 0, maxOf(read, 0), Charsets.ISO_8859_1)
-                }.getOrNull()
+    properties?.let { file ->
+        val info by produceState<FileInfo?>(null, file) {
+            value = withContext(Dispatchers.IO) { runCatching { inspectFile(file) }.getOrNull() }
+        }
+        GlassDialog("Properties", { properties = null }, actions = { ButtonRow { AccentButton("Close", onClick = { properties = null }) } }) {
+            val now = info
+            SettingRow("Name", value = file.name, icon = Icons.File)
+            SettingRow("Location", detail = file.parent, icon = Icons.Folder)
+            if (now == null) {
+                SettingRow("Reading details…", icon = Icons.About, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) })
+            } else {
+                SettingRow("Kind", value = if (now.directory) "Folder" else categoryName(file), icon = rowIcon(FileEntry(file, now.directory, now.size, now.modified, if (now.directory) FileKind.PLAIN else kindOf(file))))
+                SettingRow("Size", value = humanSize(context, now.size), icon = Icons.Memory, detail = if (now.directory) "Including everything inside" else null)
+                if (now.directory) SettingRow("Contains", value = "${now.items} item${if (now.items == 1) "" else "s"}", icon = Icons.Folder)
+                SettingRow("Modified", value = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(now.modified)), icon = Icons.Clock)
+                SettingRow("Access", value = buildString {
+                    append(if (now.canRead) "Readable" else "Not readable")
+                    append(" · ")
+                    append(if (now.canWrite) "Writable" else "Read-only")
+                }, icon = Icons.Shield)
             }
         }
+    }
+    preview?.let { file ->
         GlassDialog(file.name, { preview = null }, actions = { ButtonRow { AccentButton("Close", onClick = { preview = null }) } }) {
-            val text = body
-            if (text == null) CircularProgressIndicator(Modifier.padding(14.dp), color = Amber, strokeWidth = 2.dp)
-            else Text(text, Modifier.padding(6.dp), style = MaterialTheme.typography.bodySmall)
+            if (isImage(file)) {
+                AsyncImage(
+                    model = file,
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 320.dp).clip(RoundedCornerShape(14.dp)),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(humanSize(context, file.length()), color = InkSoft, style = MaterialTheme.typography.bodySmall)
+            } else {
+                val body by produceState<TextPreview?>(null, file) {
+                    value = withContext(Dispatchers.IO) { runCatching { readPreview(file) }.getOrNull() }
+                }
+                val text = body
+                if (text == null) CircularProgressIndicator(Modifier.padding(14.dp), color = Amber, strokeWidth = 2.dp)
+                else if (text.binary) {
+                    Text(
+                        "This file looks binary, so there is no text preview. Use Properties for its details.",
+                        Modifier.padding(6.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    Text(
+                        text.text?.ifEmpty { "(empty file)" } ?: "",
+                        Modifier.padding(6.dp), color = Ink, style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (text.truncated) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Showing the first 64 KB", color = InkFaint, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
     }
 }
 
-/** One file's row: tap opens it (or offers its special action first); a long press opens everything else. */
+/** One file's row: tap opens it, or picks it while selecting; a long press starts or extends a selection. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(file: File, onTap: () -> Unit, onMenu: () -> Unit) {
-    val kind = kindOf(file)
-    Box(Modifier.fillMaxWidth().combinedClickable(onClick = onTap, onLongClick = onMenu)) {
+private fun FileRow(entry: FileEntry, selected: Boolean, onTap: () -> Unit, onMenu: () -> Unit) {
+    val context = LocalContext.current
+    val file = entry.file
+    val trail: (@Composable () -> Unit)? = if (selected) {
+        { Icon(Icons.Check, "Selected", Modifier.size(18.dp), tint = Amber) }
+    } else null
+    Box(
+        Modifier.fillMaxWidth()
+            .background(if (selected) Amber.copy(alpha = 0.14f) else Color.Transparent)
+            .combinedClickable(onClick = onTap, onLongClick = onMenu),
+    ) {
         SettingRow(
             file.name,
-            icon = if (file.isDirectory) Icons.Folder else Icons.Package,
-            detail = when (kind) {
-                FileKind.DRIVER, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> "Tap to look inside and install"
-                FileKind.PACKAGE -> "Tap to install as a package"
-                FileKind.PACK -> "Tap to install as an Orion pack"
-                FileKind.ARCHIVE -> "Tap to extract it here"
-                FileKind.RUN -> if (file.extension.equals("reg", true)) "A registry file" else "Tap to run in a container"
-                FileKind.PLAIN -> if (file.isDirectory) "Folder" else "${file.length() / 1024} KB"
+            icon = rowIcon(entry),
+            detail = when {
+                entry.isDirectory -> "Folder"
+                else -> {
+                    val size = humanSize(context, entry.size)
+                    when (entry.kind) {
+                        FileKind.DRIVER, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> "Tap to look inside and install · $size"
+                        FileKind.PACKAGE -> "Package · $size"
+                        FileKind.PACK -> "Orion pack · $size"
+                        FileKind.ARCHIVE -> "Archive · $size"
+                        FileKind.RUN -> if (file.extension.equals("reg", true)) "Registry file · $size" else "Runs in a container · $size"
+                        FileKind.PLAIN -> "${categoryName(file)} · $size"
+                    }
+                }
             },
+            trailing = trail,
         )
     }
 }
