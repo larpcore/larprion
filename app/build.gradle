@@ -195,8 +195,8 @@ dependencies {
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.animation:animation'
     implementation 'androidx.compose.material3:material3'
-    // Material Color Utilities: turns a Material 3 seed colour into the complete tonal role scheme
-    implementation('com.google.android.material:material:1.12.0') { transitive = false }
+    // Material Color Utilities (extracted from material 1.12.0): turns a Material 3 seed colour into the complete tonal role scheme
+    implementation files('libs/material-color-utilities-1.12.0.jar')
     implementation 'androidx.activity:activity-compose:1.9.3'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'io.coil-kt:coil-compose:2.7.0'
