@@ -134,7 +134,7 @@ class ControlsEditorActivity : ComponentActivity() {
             return
         }
         com.orion.emu.ui.ThemeStore.init(this)
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(com.orion.emu.ui.ThemeStore.config.backgroundColor.toArgb()))
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(com.orion.emu.ui.ThemeStore.active.backgroundColor.toArgb()))
         setContent { OrionTheme { Editor(profile) { finish() } } }
     }
 

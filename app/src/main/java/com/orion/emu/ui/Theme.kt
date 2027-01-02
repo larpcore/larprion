@@ -115,6 +115,12 @@ data class ThemeConfig(
     val material3Seed: Long = 0xFF2DD4BF,
     /** System / Light / Dark. */
     val material3Mode: String = "System",
+    /** Tonal Spot / Vibrant / Expressive / Content / Fidelity / Neutral / Monochrome. */
+    val material3Style: String = "Tonal Spot",
+    val material3AutoBackground: Boolean = true,
+    val material3Background: Long = 0xFF101418,
+    /** The glass preset active before switching to Material 3, so going back restores it. */
+    val glassPreset: String = "Midnight Ocean",
 ) {
     val accentColor: Color get() = Color(accent)
     val backgroundColor: Color get() = Color(background)
@@ -128,16 +134,6 @@ data class ThemePreset(val name: String, val config: ThemeConfig)
 val ThemePresets: List<ThemePreset> = listOf(
     // the default look, first so "reset to default" (ThemePresets.first()) lands here
     ThemePreset("Midnight Ocean", ThemeConfig()),
-    ThemePreset(
-        "Material 3",
-        ThemeConfig(
-            preset = "Material 3", accent = 0xFF2DD4BF, background = 0xFF101418, card = 0xFF1C2024,
-            material3 = true, material3Seed = 0xFF2DD4BF, material3Mode = "System",
-            liquidGlass = false, glassBlurDp = 0f, glassTintAlpha = 0.90f, tabCornerDp = 28f,
-            tabIndicatorAlpha = 0.24f, tabBarGlow = false, gradientBackground = false,
-            themedCards = true, cardOpacity = 1f, cardBlur = false, motionBlur = false,
-        ),
-    ),
     ThemePreset(
         "Orion",
         ThemeConfig(
@@ -469,6 +465,8 @@ object ThemeStore {
         put("customHeadingColor", c.customHeadingColor); put("headingColor", c.headingColor)
         put("motionBlur", c.motionBlur); put("motionBlurAmount", c.motionBlurAmount.toDouble())
         put("material3", c.material3); put("material3Seed", c.material3Seed); put("material3Mode", c.material3Mode)
+        put("material3Style", c.material3Style); put("material3AutoBackground", c.material3AutoBackground)
+        put("material3Background", c.material3Background); put("glassPreset", c.glassPreset)
     }
 
     private fun decode(o: JSONObject): ThemeConfig {
@@ -502,6 +500,10 @@ object ThemeStore {
             motionBlur = bool("motionBlur", d.motionBlur), motionBlurAmount = float("motionBlurAmount", d.motionBlurAmount),
             material3 = bool("material3", d.material3), material3Seed = long("material3Seed", d.material3Seed),
             material3Mode = o.optString("material3Mode", d.material3Mode).takeIf { it == "System" || it == "Light" || it == "Dark" } ?: d.material3Mode,
+            material3Style = o.optString("material3Style", d.material3Style).takeIf { it in Material3PaletteStyles } ?: d.material3Style,
+            material3AutoBackground = bool("material3AutoBackground", d.material3AutoBackground),
+            material3Background = long("material3Background", d.material3Background),
+            glassPreset = o.optString("glassPreset", d.glassPreset).ifBlank { d.glassPreset },
         )
     }
 }
@@ -623,7 +625,7 @@ fun ThemeBackground(config: ThemeConfig) {
 @Composable
 fun Modifier.motionBlurred(key: Any?): Modifier {
     val config = LocalTheme.current
-    if (!config.motionBlur || config.motionBlurAmount <= 0.01f) return this
+    if (config.material3 || !config.motionBlur || config.motionBlurAmount <= 0.01f) return this
     val anim = remember { Animatable(0f) }
     LaunchedEffect(key, config.motionBlurAmount) {
         anim.snapTo(config.motionBlurAmount)
@@ -720,6 +722,26 @@ private fun ColorPicker(title: String, icon: androidx.compose.ui.graphics.vector
             },
             hint = "Hex, e.g. FFAD66",
         )
+    }
+}
+
+/** One of the two primary appearance modes. */
+@Composable
+private fun ModeCard(title: String, detail: String, selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, onPick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(20.dp))
+            .background(if (selected) Amber.copy(alpha = 0.16f) else SurfaceInk.copy(alpha = 0.07f))
+            .border(1.5.dp, if (selected) Amber else SurfaceInk.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+            .clickable { onPick() }.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = if (selected) Amber else InkSoft)
+            Spacer(Modifier.width(8.dp))
+            Text(title, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            if (selected) Icon(Icons.Check, "Active", Modifier.size(18.dp), tint = Amber)
+        }
+        Text(detail, color = InkFaint, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -876,49 +898,210 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
     PinnedPage(page, scrolled = { list.canScrollBackward }, header = { ScreenTitle("Theme and appearance", modifier = wide, onBack = { model.back() }) }) { inner ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             item {
-                SettingsGroup("Theme presets", wide) {
+                SettingsGroup("Appearance mode", wide) {
                     Text(
-                        "A whole look in one tap. Changing anything below afterwards makes it Custom — your own mix.",
+                        "Choose the whole design language. Material 3 is a true Material 3 layout and colour scheme; Glass unlocks Orion's glass themes and customisations.",
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                     )
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ThemePresets.forEach { preset ->
-                            PresetCard(preset, selected = config.preset == preset.name) { ThemeStore.applyPreset(context, preset) }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ModeCard(
+                            "Material 3", "Tonal colour roles, M3 components and surfaces", config.material3, Icons.Layers, Modifier.weight(1f),
+                        ) {
+                            if (!config.material3) update(config.copy(material3 = true, glassPreset = config.preset, preset = "Material 3"))
+                        }
+                        ModeCard(
+                            "Glass mode", "Floating glass dock, blur, presets and full customisation", !config.material3, Icons.Drop, Modifier.weight(1f),
+                        ) {
+                            if (config.material3) update(config.copy(material3 = false, preset = config.glassPreset.ifBlank { "Midnight Ocean" }))
                         }
                     }
-                    if (savedPresets.isNotEmpty()) {
+                }
+            }
+            if (config.material3) {
+                item {
+                    SettingsGroup("Material 3", wide) {
                         Text(
-                            "My themes",
-                            Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                            "One seed colour generates the complete Material 3 scheme: primary, secondary, tertiary, surfaces, containers, outlines and error colours, with matching on-colours. Light and dark each get their own tonal roles.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                        )
+                        ColorPicker("Seed color", Icons.Palette, Color(config.material3Seed)) { patch { cfg -> cfg.copy(material3Seed = argbOf(it.copy(alpha = 1f))) } }
+                        Material3RolePreview(Modifier.fillMaxWidth())
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Appearance", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(8.dp))
+                            val modes = listOf("System", "Light", "Dark")
+                            Segmented(modes, modes.indexOf(config.material3Mode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                patch { cfg -> cfg.copy(material3Mode = modes[index]) }
+                            }
+                        }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Palette style", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Text("How Material 3 derives the tonal roles from the seed.", color = InkFaint, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
+                            Segmented(Material3PaletteStyles, Material3PaletteStyles.indexOf(config.material3Style).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                patch { cfg -> cfg.copy(material3Style = Material3PaletteStyles[index]) }
+                            }
+                        }
+                    }
+                }
+                item {
+                    SettingsGroup("Background", wide) {
+                        ToggleRow("Automatic background", "Uses the generated Material 3 surface colour as the page background", Icons.Layers, config.material3AutoBackground) { patch { cfg -> cfg.copy(material3AutoBackground = it) } }
+                        if (!config.material3AutoBackground) {
+                            ColorPicker("Background", Icons.Picture, Color(config.material3Background)) { patch { cfg -> cfg.copy(material3Background = argbOf(it.copy(alpha = 1f)), material3AutoBackground = false) } }
+                        }
+                        ToggleRow("Custom background picture", if (config.backgroundImagePath.isBlank()) "Your picture, behind everything" else "Your picture is chosen", Icons.Picture, config.customBackground) { patch { cfg -> cfg.copy(customBackground = it) } }
+                        SettingRow("Choose a picture", detail = "Replaces the Material background while the switch above is on", icon = Icons.Picture, onClick = { imagePicker.launch("image/*") })
+                        if (config.customBackground) {
+                            SliderRow("Dim", config.backgroundDim, 0f..0.95f, "${(config.backgroundDim * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundDim = it) } }
+                            SliderRow("Blur", config.backgroundBlurDp, 0f..40f, "${config.backgroundBlurDp.toInt()} dp") { patch { cfg -> cfg.copy(backgroundBlurDp = it) } }
+                            SliderRow("Zoom", config.backgroundZoom, 1f..2.5f, "${(config.backgroundZoom * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundZoom = it) } }
+                            SettingRow("Remove picture", icon = Icons.Trash, onClick = {
+                                config.backgroundImagePath.takeIf { it.contains("theme_background_") }?.let { runCatching { File(it).delete() } }
+                                patch { cfg -> cfg.copy(customBackground = false, backgroundImagePath = "") }
+                            })
+                        }
+                    }
+                }
+            } else {
+                item {
+                    SettingsGroup("Theme presets", wide) {
+                        Text(
+                            "A whole look in one tap. Changing anything below afterwards makes it Custom — your own mix.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                         )
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            savedPresets.forEach { preset ->
-                                PresetCard(
-                                    preset, selected = config.preset == preset.name,
-                                    onPick = { ThemeStore.applyPreset(context, preset) },
-                                    onDelete = {
-                                        ThemeStore.deletePreset(context, preset.name)
-                                        refreshSaved()
-                                        model.message = "Deleted theme ${preset.name}"
-                                    },
-                                )
+                            ThemePresets.forEach { preset ->
+                                PresetCard(preset, selected = config.preset == preset.name) { ThemeStore.applyPreset(context, preset) }
+                            }
+                        }
+                        if (savedPresets.isNotEmpty()) {
+                            Text(
+                                "My themes",
+                                Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                savedPresets.forEach { preset ->
+                                    PresetCard(
+                                        preset, selected = config.preset == preset.name,
+                                        onPick = { ThemeStore.applyPreset(context, preset) },
+                                        onDelete = {
+                                            ThemeStore.deletePreset(context, preset.name)
+                                            refreshSaved()
+                                            model.message = "Deleted theme ${preset.name}"
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
+                }
+                item {
+                    SettingsGroup("Colors", wide) {
+                        Text(
+                            "Accent drives buttons, sliders and the tab-bar pill. Background and card colors tint every surface.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                        )
+                        ColorPicker("Accent", Icons.Palette, config.accentColor) { patch { cfg -> cfg.copy(accent = argbOf(it.copy(alpha = 1f)))  } }
+                        ColorPicker("Background", Icons.Picture, config.backgroundColor) { patch { cfg -> cfg.copy(background = argbOf(it.copy(alpha = 1f)))  } }
+                        ColorPicker("Cards", Icons.Layers, config.cardColor.copy(alpha = 1f)) { patch { cfg -> cfg.copy(card = argbOf(it.copy(alpha = 1f)))  } }
+                        ToggleRow("Custom text color", "Text everywhere uses your color instead of one picked for the cards", Icons.Lines, config.customTextColor) { patch { cfg -> cfg.copy(customTextColor = it)  } }
+                        if (config.customTextColor) ColorPicker("Text", Icons.Lines, Color(config.textColor)) { patch { cfg -> cfg.copy(textColor = argbOf(it.copy(alpha = 1f)))  } }
+                        ToggleRow("Custom heading color", "Page titles, section titles and dialog titles", Icons.Pencil, config.customHeadingColor) { patch { cfg -> cfg.copy(customHeadingColor = it)  } }
+                        if (config.customHeadingColor) ColorPicker("Headings", Icons.Pencil, Color(config.headingColor)) { patch { cfg -> cfg.copy(headingColor = argbOf(it.copy(alpha = 1f)))  } }
+                    }
+                }
+                item {
+                    SettingsGroup("Liquid glass tab bar", wide) {
+                        Text(
+                            "Frosted-glass blur behind the floating tab bar, like Apple's Liquid Glass.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                        )
+                        ToggleRow("Liquid glass", "Blurs what passes behind the bar, like frosted glass", Icons.Drop, config.liquidGlass) { patch { cfg -> cfg.copy(liquidGlass = it)  } }
+                        SliderRow("Glass blur", config.glassBlurDp, 0f..48f, "${config.glassBlurDp.toInt()} dp", config.liquidGlass) { patch { cfg -> cfg.copy(glassBlurDp = it)  } }
+                        SliderRow("Glass tint", config.glassTintAlpha, 0f..0.95f, "${(config.glassTintAlpha * 100).toInt()}%", config.liquidGlass) { patch { cfg -> cfg.copy(glassTintAlpha = it)  } }
+                        SliderRow("Edge highlight", config.glassHighlight, 0f..1f, "${(config.glassHighlight * 100).toInt()}%", config.liquidGlass) { patch { cfg -> cfg.copy(glassHighlight = it)  } }
+                    }
+                }
+                item {
+                    SettingsGroup("Tab bar", wide) {
+                        ToggleRow("Swipeable tab bar", "Swipe the bar sideways to change tabs - in liquid glass and in solid", Icons.Stretch, config.swipeableTabBar) { patch { cfg -> cfg.copy(swipeableTabBar = it)  } }
+                        ToggleRow("Glow", "A soft accent shadow under the bar and the add button", Icons.Sun, config.tabBarGlow) { patch { cfg -> cfg.copy(tabBarGlow = it)  } }
+                        SliderRow("Corner radius", config.tabCornerDp, 6f..40f, "${config.tabCornerDp.toInt()} dp") { patch { cfg -> cfg.copy(tabCornerDp = it)  } }
+                        SliderRow("Bar size", config.tabSizeScale, 0.8f..1.4f, "${(config.tabSizeScale * 100).toInt()}%") { patch { cfg -> cfg.copy(tabSizeScale = it)  } }
+                        SliderRow("Bottom margin", config.tabMarginDp, 0f..44f, "${config.tabMarginDp.toInt()} dp") { patch { cfg -> cfg.copy(tabMarginDp = it)  } }
+                        SliderRow("Pill background opacity", config.tabIndicatorAlpha, 0f..0.8f, "${(config.tabIndicatorAlpha * 100).toInt()}%") { patch { cfg -> cfg.copy(tabIndicatorAlpha = it)  } }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Pill style", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Text("Glass blurs behind the pill itself - it does not need the bar's liquid glass.", color = InkFaint, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
+                            Segmented(listOf("Solid", "Glass", "Gradient", "Outline"), listOf("Solid", "Glass", "Gradient", "Outline").indexOf(config.pillStyle).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                patch { cfg -> cfg.copy(pillStyle = listOf("Solid", "Glass", "Gradient", "Outline")[index]) }
+                            }
+                        }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text("Pill color source", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(8.dp))
+                            Segmented(listOf("Accent", "Custom", "White", "Black"), listOf("Accent", "Custom", "White", "Black").indexOf(config.pillColorMode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                                val mode = listOf("Accent", "Custom", "White", "Black")[index]
+                                patch { cfg -> cfg.copy(pillColorMode = mode, customPillColor = mode == "Custom", pillColor = if (mode == "Custom" && cfg.pillColorMode != "Custom") cfg.accent else cfg.pillColor) }
+                            }
+                        }
+                        if (config.pillColorMode == "Custom") ColorPicker("Selection pill", Icons.Drop, Color(config.pillColor)) { patch { cfg -> cfg.copy(pillColor = argbOf(it.copy(alpha = 1f)))  } }
+                        ToggleRow("Pill glow", "A soft shadow of the pill's own colour under it", Icons.Sun, config.pillGlow) { patch { cfg -> cfg.copy(pillGlow = it)  } }
+                        SliderRow("Pill stretch", config.pillStretch, 0f..1f, "${(config.pillStretch * 100).toInt()}%") { patch { cfg -> cfg.copy(pillStretch = it)  } }
+                    }
+                }
+                item {
+                    SettingsGroup("Background wallpaper", wide) {
+                        ToggleRow("Custom background picture", if (config.backgroundImagePath.isBlank()) "Your picture, behind everything" else "Your picture is chosen", Icons.Picture, config.customBackground) { patch { cfg -> cfg.copy(customBackground = it)  } }
+                        SettingRow("Choose a picture", detail = "Replaces the star sky while the switch above is on", icon = Icons.Picture, onClick = { imagePicker.launch("image/*") })
+                        if (config.customBackground) {
+                            ToggleRow("Adapt colours from background", "Picks the accent and tinted background and cards from your picture", Icons.Palette, config.adaptColorsFromBackground) { patch { cfg -> cfg.copy(adaptColorsFromBackground = it)  } }
+                            SliderRow("Dim", config.backgroundDim, 0f..0.95f, "${(config.backgroundDim * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundDim = it)  } }
+                            SliderRow("Blur", config.backgroundBlurDp, 0f..40f, "${config.backgroundBlurDp.toInt()} dp") { patch { cfg -> cfg.copy(backgroundBlurDp = it)  } }
+                            SliderRow("Zoom", config.backgroundZoom, 1f..2.5f, "${(config.backgroundZoom * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundZoom = it)  } }
+                            SettingRow("Remove picture", icon = Icons.Trash, onClick = {
+                                config.backgroundImagePath.takeIf { it.contains("theme_background_") }?.let { runCatching { File(it).delete() } }
+                                patch { cfg -> cfg.copy(customBackground = false, backgroundImagePath = "") }
+                            })
+                        }
+                        ToggleRow("Gradient background", "Your background colour melting into the accent, instead of the sky", Icons.Layers, config.gradientBackground && !config.customBackground) { patch { cfg -> cfg.copy(gradientBackground = it)  } }
+                    }
+                }
+                item {
+                    SettingsGroup("Cards and dialogs", wide) {
+                        ToggleRow("Themed cards", "Cards take your card colour and opacity", Icons.Card, config.themedCards) { patch { cfg -> cfg.copy(themedCards = it)  } }
+                        SliderRow("Card opacity", config.cardOpacity, 0.2f..1f, "${(config.cardOpacity * 100).toInt()}%", config.themedCards) { patch { cfg -> cfg.copy(cardOpacity = it)  } }
+                        ToggleRow("Blur cards", "Frosted-glass blur behind option cards and dialogs - costs some GPU while scrolling", Icons.Drop, config.cardBlur) { patch { cfg -> cfg.copy(cardBlur = it)  } }
+                        SliderRow("Card blur radius", config.cardBlurDp.coerceIn(0f, 24f), 0f..24f, "${config.cardBlurDp.coerceIn(0f, 24f).toInt()} dp", config.cardBlur) { patch { cfg -> cfg.copy(cardBlurDp = it)  } }
+                    }
+                }
+                item {
+                    SettingsGroup("Motion blur", wide) {
+                        ToggleRow("Motion blur", "The whole UI smears briefly while screens and tabs change", Icons.Bolt, config.motionBlur) { patch { cfg -> cfg.copy(motionBlur = it)  } }
+                        SliderRow("Blur intensity", config.motionBlurAmount, 0f..24f, "${config.motionBlurAmount.toInt()} dp", config.motionBlur) { patch { cfg -> cfg.copy(motionBlurAmount = it)  } }
+                    }
+                }
+            }
+            item {
+                SettingsGroup("Theme backup and sharing", wide) {
+                    Text(
+                        "Presets, exported theme files and backups keep Material 3 seeds, palette styles, light/dark choice, backgrounds and glass settings together.",
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
+                    )
                     SettingRow("Save current theme", detail = "Keep this mix as a preset of your own", icon = Icons.Save, onClick = { saving = true })
                     SettingRow("Export current theme", detail = "Saves a .zip file with theme.json and your background picture", icon = Icons.Save, onClick = {
-                        val exportName = config.preset.takeIf { it != "Custom" } ?: ThemeStore.lastPresetName.ifBlank { "My theme" }
+                        val exportName = config.preset.takeIf { it != "Custom" } ?: ThemeStore.lastPresetName.ifBlank { if (config.material3) "Material 3" else "My theme" }
                         val fileName = "theme-" + exportName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "theme" } + ".zip"
                         host.createFile(fileName) { uri ->
                             scope.launch(Dispatchers.IO) {
-                                // a plain zip: theme.json plus the picture streamed entry-to-entry, no base64,
-                                // no whole-file copies in memory - this is what made exports lose their picture
                                 val ok = runCatching {
                                     val current = ThemeStore.config.copy(preset = exportName)
                                     context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -1001,115 +1184,9 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                     })
                 }
             }
-            if (config.material3) {
-                item {
-                    SettingsGroup("Material 3 color roles", wide) {
-                        Text(
-                            "One seed colour generates the complete Material 3 scheme: primary, secondary, tertiary, surfaces, containers, outlines and error colours, with matching on-colours. Light and dark each get their own tonal roles.",
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
-                        )
-                        ColorPicker("Seed color", Icons.Palette, Color(config.material3Seed)) { patch { cfg -> cfg.copy(material3Seed = argbOf(it.copy(alpha = 1f))) } }
-                        Material3RolePreview(Modifier.fillMaxWidth())
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            Text("Appearance", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                            Spacer(Modifier.height(8.dp))
-                            val modes = listOf("System", "Light", "Dark")
-                            Segmented(modes, modes.indexOf(config.material3Mode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                                patch { cfg -> cfg.copy(material3Mode = modes[index]) }
-                            }
-                        }
-                    }
-                }
-            } else item {
-                SettingsGroup("Colors", wide) {
-                    Text(
-                        "Accent drives buttons, sliders and the tab-bar pill. Background and card colors tint every surface.",
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
-                    )
-                    ColorPicker("Accent", Icons.Palette, config.accentColor) { patch { cfg -> cfg.copy(accent = argbOf(it.copy(alpha = 1f)))  } }
-                    ColorPicker("Background", Icons.Picture, config.backgroundColor) { patch { cfg -> cfg.copy(background = argbOf(it.copy(alpha = 1f)))  } }
-                    ColorPicker("Cards", Icons.Layers, config.cardColor.copy(alpha = 1f)) { patch { cfg -> cfg.copy(card = argbOf(it.copy(alpha = 1f)))  } }
-                    ToggleRow("Custom text color", "Text everywhere uses your color instead of one picked for the cards", Icons.Lines, config.customTextColor) { patch { cfg -> cfg.copy(customTextColor = it)  } }
-                    if (config.customTextColor) ColorPicker("Text", Icons.Lines, Color(config.textColor)) { patch { cfg -> cfg.copy(textColor = argbOf(it.copy(alpha = 1f)))  } }
-                    ToggleRow("Custom heading color", "Page titles, section titles and dialog titles", Icons.Pencil, config.customHeadingColor) { patch { cfg -> cfg.copy(customHeadingColor = it)  } }
-                    if (config.customHeadingColor) ColorPicker("Headings", Icons.Pencil, Color(config.headingColor)) { patch { cfg -> cfg.copy(headingColor = argbOf(it.copy(alpha = 1f)))  } }
-                }
-            }
-            item {
-                SettingsGroup("Liquid glass tab bar", wide) {
-                    Text(
-                        "Frosted-glass blur behind the floating tab bar, like Apple's Liquid Glass.",
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
-                    )
-                    ToggleRow("Liquid glass", "Blurs what passes behind the bar, like frosted glass", Icons.Drop, config.liquidGlass) { patch { cfg -> cfg.copy(liquidGlass = it)  } }
-                    SliderRow("Glass blur", config.glassBlurDp, 0f..48f, "${config.glassBlurDp.toInt()} dp", config.liquidGlass) { patch { cfg -> cfg.copy(glassBlurDp = it)  } }
-                    SliderRow("Glass tint", config.glassTintAlpha, 0f..0.95f, "${(config.glassTintAlpha * 100).toInt()}%", config.liquidGlass) { patch { cfg -> cfg.copy(glassTintAlpha = it)  } }
-                    SliderRow("Edge highlight", config.glassHighlight, 0f..1f, "${(config.glassHighlight * 100).toInt()}%", config.liquidGlass) { patch { cfg -> cfg.copy(glassHighlight = it)  } }
-                }
-            }
-            item {
-                SettingsGroup("Tab bar", wide) {
-                    ToggleRow("Swipeable tab bar", "Swipe the bar sideways to change tabs - in liquid glass and in solid", Icons.Stretch, config.swipeableTabBar) { patch { cfg -> cfg.copy(swipeableTabBar = it)  } }
-                    ToggleRow("Glow", "A soft accent shadow under the bar and the add button", Icons.Sun, config.tabBarGlow) { patch { cfg -> cfg.copy(tabBarGlow = it)  } }
-                    SliderRow("Corner radius", config.tabCornerDp, 6f..40f, "${config.tabCornerDp.toInt()} dp") { patch { cfg -> cfg.copy(tabCornerDp = it)  } }
-                    SliderRow("Bar size", config.tabSizeScale, 0.8f..1.4f, "${(config.tabSizeScale * 100).toInt()}%") { patch { cfg -> cfg.copy(tabSizeScale = it)  } }
-                    SliderRow("Bottom margin", config.tabMarginDp, 0f..44f, "${config.tabMarginDp.toInt()} dp") { patch { cfg -> cfg.copy(tabMarginDp = it)  } }
-                    SliderRow("Pill background opacity", config.tabIndicatorAlpha, 0f..0.8f, "${(config.tabIndicatorAlpha * 100).toInt()}%") { patch { cfg -> cfg.copy(tabIndicatorAlpha = it)  } }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text("Pill style", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                        Text("Glass blurs behind the pill itself - it does not need the bar's liquid glass.", color = InkFaint, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(8.dp))
-                        Segmented(listOf("Solid", "Glass", "Gradient", "Outline"), listOf("Solid", "Glass", "Gradient", "Outline").indexOf(config.pillStyle).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                            patch { cfg -> cfg.copy(pillStyle = listOf("Solid", "Glass", "Gradient", "Outline")[index]) }
-                        }
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text("Pill color source", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.height(8.dp))
-                        Segmented(listOf("Accent", "Custom", "White", "Black"), listOf("Accent", "Custom", "White", "Black").indexOf(config.pillColorMode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                            val mode = listOf("Accent", "Custom", "White", "Black")[index]
-                            patch { cfg -> cfg.copy(pillColorMode = mode, customPillColor = mode == "Custom", pillColor = if (mode == "Custom" && cfg.pillColorMode != "Custom") cfg.accent else cfg.pillColor) }
-                        }
-                    }
-                    if (config.pillColorMode == "Custom") ColorPicker("Selection pill", Icons.Drop, Color(config.pillColor)) { patch { cfg -> cfg.copy(pillColor = argbOf(it.copy(alpha = 1f)))  } }
-                    ToggleRow("Pill glow", "A soft shadow of the pill's own colour under it", Icons.Sun, config.pillGlow) { patch { cfg -> cfg.copy(pillGlow = it)  } }
-                    SliderRow("Pill stretch", config.pillStretch, 0f..1f, "${(config.pillStretch * 100).toInt()}%") { patch { cfg -> cfg.copy(pillStretch = it)  } }
-                }
-            }
-            item {
-                SettingsGroup("Background wallpaper", wide) {
-                    ToggleRow("Custom background picture", if (config.backgroundImagePath.isBlank()) "Your picture, behind everything" else "Your picture is chosen", Icons.Picture, config.customBackground) { patch { cfg -> cfg.copy(customBackground = it)  } }
-                    SettingRow("Choose a picture", detail = "Replaces the star sky while the switch above is on", icon = Icons.Picture, onClick = { imagePicker.launch("image/*") })
-                    if (config.customBackground) {
-                        ToggleRow("Adapt colours from background", "Picks the accent and tinted background and cards from your picture", Icons.Palette, config.adaptColorsFromBackground) { patch { cfg -> cfg.copy(adaptColorsFromBackground = it)  } }
-                        SliderRow("Dim", config.backgroundDim, 0f..0.95f, "${(config.backgroundDim * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundDim = it)  } }
-                        SliderRow("Blur", config.backgroundBlurDp, 0f..40f, "${config.backgroundBlurDp.toInt()} dp") { patch { cfg -> cfg.copy(backgroundBlurDp = it)  } }
-                        SliderRow("Zoom", config.backgroundZoom, 1f..2.5f, "${(config.backgroundZoom * 100).toInt()}%") { patch { cfg -> cfg.copy(backgroundZoom = it)  } }
-                        SettingRow("Remove picture", icon = Icons.Trash, onClick = {
-                            config.backgroundImagePath.takeIf { it.contains("theme_background_") }?.let { runCatching { File(it).delete() } }
-                            patch { cfg -> cfg.copy(customBackground = false, backgroundImagePath = "") }
-                        })
-                    }
-                    ToggleRow("Gradient background", "Your background colour melting into the accent, instead of the sky", Icons.Layers, config.gradientBackground && !config.customBackground) { patch { cfg -> cfg.copy(gradientBackground = it)  } }
-                }
-            }
-            item {
-                SettingsGroup("Cards and dialogs", wide) {
-                    ToggleRow("Themed cards", "Cards take your card colour and opacity", Icons.Card, config.themedCards) { patch { cfg -> cfg.copy(themedCards = it)  } }
-                    SliderRow("Card opacity", config.cardOpacity, 0.2f..1f, "${(config.cardOpacity * 100).toInt()}%", config.themedCards) { patch { cfg -> cfg.copy(cardOpacity = it)  } }
-                    ToggleRow("Blur cards", "Frosted-glass blur behind option cards and dialogs - costs some GPU while scrolling", Icons.Drop, config.cardBlur) { patch { cfg -> cfg.copy(cardBlur = it)  } }
-                    SliderRow("Card blur radius", config.cardBlurDp.coerceIn(0f, 24f), 0f..24f, "${config.cardBlurDp.coerceIn(0f, 24f).toInt()} dp", config.cardBlur) { patch { cfg -> cfg.copy(cardBlurDp = it)  } }
-                }
-            }
-            item {
-                SettingsGroup("Motion blur", wide) {
-                    ToggleRow("Motion blur", "The whole UI smears briefly while screens and tabs change", Icons.Bolt, config.motionBlur) { patch { cfg -> cfg.copy(motionBlur = it)  } }
-                    SliderRow("Blur intensity", config.motionBlurAmount, 0f..24f, "${config.motionBlurAmount.toInt()} dp", config.motionBlur) { patch { cfg -> cfg.copy(motionBlurAmount = it)  } }
-                }
-            }
             item {
                 SettingsGroup("Reset theme", wide) {
-                    SettingRow("Reset to default", detail = "Midnight Ocean: deep-sea background, teal accent, gradient sky", icon = Icons.Undo, onClick = { confirmReset = true })
+                    SettingRow("Reset to default", detail = "Midnight Ocean glass: deep-sea background, teal accent, gradient sky", icon = Icons.Undo, onClick = { confirmReset = true })
                 }
             }
         }
