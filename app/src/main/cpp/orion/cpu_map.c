@@ -104,3 +104,16 @@ void cpuFlush(AHardwareBuffer *buffer) {
     }
     pthread_mutex_unlock(&mutex);
 }
+
+int cpuFlushFence(AHardwareBuffer *buffer) {
+    int fence = -1;
+    lockMap();
+    Entry *entry = find(buffer);
+    if (entry != NULL && entry->address != NULL) {
+        if (AHardwareBuffer_unlock(buffer, &fence) != 0)
+            fence = -1;
+        entry->address = NULL;
+    }
+    pthread_mutex_unlock(&mutex);
+    return fence;
+}

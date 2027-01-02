@@ -48,6 +48,7 @@ add_library(orion SHARED
         orion/pulse_tap.cpp
         orion/renderer/renderer_jni.cpp
         orion/renderer/displayx_server.cpp
+        orion/renderer/direct_presenter.cpp
         orion/renderer/shader.cpp
         orion/renderer/window.cpp
         orion/renderer/cursor.cpp
@@ -61,6 +62,7 @@ target_include_directories(orion PRIVATE orion/renderer orion/include zerofg/sha
 target_link_libraries(orion
         log
         android
+        dl
         jnigraphics
         openxr_loader
         aaudio

@@ -1,5 +1,10 @@
 #include "egl.hpp"
 #include "displayx_server.hpp"
+#include "direct_presenter.hpp"
+#include "../cpu_map.h"
+
+#include <poll.h>
+#include <unistd.h>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -12,6 +17,303 @@ JNIXServer xserver;
 WindowManager windowManager;
 CursorManager cursorManager;
 EGLRenderer renderer;
+DirectPresenter directPresenter;
+
+// Keeps the direct-scanout cursor overlay in step with the X pointer and cursor image. EGL draws the cursor itself;
+// the renderer-free DisplayX path has no GL frame to draw into, so the cursor is a translucent SurfaceControl layer.
+static void syncDirectCursor(JNIEnv *env) {
+    if (env == nullptr || !directPresenter.isPure())
+        return;
+    AHardwareBuffer *ahb = nullptr;
+    int width = 0, height = 0, hotspotX = 0, hotspotY = 0;
+    bool visible = renderer.cursorVisible;
+    if (visible && xserver.inputDeviceManager != nullptr) {
+        jobject pointWindowObj = env->CallObjectMethod(xserver.inputDeviceManager, cache.getPointWindow);
+        Window *pointWindow = nullptr;
+        if (pointWindowObj != nullptr) {
+            jint id = env->GetIntField(pointWindowObj, cache.windowID);
+            env->DeleteLocalRef(pointWindowObj);
+            pointWindow = windowManager.getWindow(id).get();
+        }
+        Cursor *cursor = (pointWindow != nullptr && !pointWindow->destroyed) ? pointWindow->cursor : nullptr;
+        if (cursor != nullptr) {
+            if (cursor->visible && cursor->image && cursor->image->ahb) {
+                ahb = cursor->image->ahb;
+                width = cursor->image->width;
+                height = cursor->image->height;
+                hotspotX = cursor->hotspotX;
+                hotspotY = cursor->hotspotY;
+            }
+        } else if (Cursor *root = cursorManager.getRootCursor(); root && root->image && root->image->ahb) {
+            ahb = root->image->ahb;
+            width = root->image->width;
+            height = root->image->height;
+        }
+        if (env->ExceptionCheck())
+            env->ExceptionClear();
+    }
+    directPresenter.setCursor(ahb, width, height, hotspotX, hotspotY,
+            cursorManager.pointer.posX, cursorManager.pointer.posY, visible && ahb != nullptr);
+}
+
+namespace {
+// The native side owns one ANativeWindow reference from nativeCreateSurface until nativeDestroySurface, and keeps the
+// surface geometry even while Pure DisplayX runs without the EGL renderer, so a fallback can start it later.
+std::mutex lifecycleLock;
+ANativeWindow *surfaceWindow = nullptr;
+int surfaceWidth = 0;
+int surfaceHeight = 0;
+bool rendererStarted = false;
+bool rendererSurfaceAttached = false;
+bool backdropPosted = false;
+bool cpuApiConnected = false;
+int backdropWidth = 0;
+int backdropHeight = 0;
+std::atomic_bool contentEglActive{false};
+std::atomic_bool fullscreenState{false};
+std::atomic_bool recordingActive{false};
+
+// The NDK keeps ANativeWindow opaque, but its layout up to the perform hook is part of the platform ABI and
+// unchanged since the first NDK (system/window.h). ANativeWindow_lock connects the window as the CPU API, and EGL
+// cannot connect the same window until that connection is closed again; the platform helper
+// native_window_api_disconnect() is not exported, so call the perform hook it wraps directly.
+struct LegacyNativeWindow {
+    struct {
+        int magic;
+        int version;
+        void *reserved[4];
+        void (*incRef)(void *);
+        void (*decRef)(void *);
+    } common;
+    uint32_t flags;
+    int minSwapInterval;
+    int maxSwapInterval;
+    float xdpi;
+    float ydpi;
+    intptr_t oem[4];
+    void *setSwapInterval;
+    void *dequeueBuffer_DEPRECATED;
+    void *lockBuffer_DEPRECATED;
+    void *queueBuffer_DEPRECATED;
+    void *query;
+    int (*perform)(LegacyNativeWindow *, int, ...);
+};
+constexpr int NATIVE_WINDOW_API_CPU = 2;
+constexpr int NATIVE_WINDOW_API_DISCONNECT = 14;
+int disconnectCpuApi(ANativeWindow *window) {
+    auto *legacy = reinterpret_cast<LegacyNativeWindow *>(window);
+    if (legacy == nullptr || legacy->perform == nullptr)
+        return -1;
+    return legacy->perform(legacy, NATIVE_WINDOW_API_DISCONNECT, NATIVE_WINDOW_API_CPU);
+}
+
+// SurfaceFlinger only gives a SurfaceView's layer bounds once it has a buffer (or an EGL surface has been connected).
+// Pure DisplayX has neither: the child ASurfaceControl would be clipped to an empty parent and the screen would stay
+// black. Post one black frame on the parent window directly (no EGL/GL) so its layer is sized and visible under the
+// scanout child. The scanout child still presents every game frame.
+void ensureParentBackdropLocked() {
+    if (rendererStarted || surfaceWindow == nullptr || surfaceWidth <= 0 || surfaceHeight <= 0)
+        return;
+    if (backdropPosted && backdropWidth == surfaceWidth && backdropHeight == surfaceHeight)
+        return;
+    if (ANativeWindow_setBuffersGeometry(surfaceWindow, surfaceWidth, surfaceHeight, WINDOW_FORMAT_RGBA_8888) != 0)
+        return;
+    ANativeWindow_Buffer buffer{};
+    if (ANativeWindow_lock(surfaceWindow, &buffer, nullptr) != 0)
+        return;
+    cpuApiConnected = true;
+    if (buffer.bits != nullptr) {
+        for (int y = 0; y < buffer.height; y++) {
+            uint32_t *row = static_cast<uint32_t *>(buffer.bits) + static_cast<size_t>(y) * buffer.stride;
+            std::fill(row, row + buffer.width, 0xFF000000u);   // opaque black
+        }
+    }
+    if (ANativeWindow_unlockAndPost(surfaceWindow) == 0) {
+        backdropPosted = true;
+        backdropWidth = surfaceWidth;
+        backdropHeight = surfaceHeight;
+    }
+}
+
+// Gives the window back from the CPU API to EGL when the lazy content renderer takes over.
+void releaseCpuApiLocked() {
+    if (!cpuApiConnected || surfaceWindow == nullptr)
+        return;
+    int result = disconnectCpuApi(surfaceWindow);
+    __android_log_print(result == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "DisplayX",
+            "released CPU window API for EGL (%d)", result);
+    cpuApiConnected = false;
+    backdropPosted = false;
+}
+
+// Starts the renderer on the current surface if it is not running yet and rebuilds the scene from the live window
+// tree (window events that arrived while Pure DisplayX had no render thread were not processed). Caller holds lifecycleLock.
+bool ensureEglLocked(const char *reason) {
+    if (surfaceWindow == nullptr || surfaceWidth <= 0 || surfaceHeight <= 0) {
+        __android_log_print(ANDROID_LOG_WARN, "DisplayX", "EGL %s waiting for the surface", reason);
+        return false;
+    }
+    if (!rendererStarted) {
+        renderer.start();
+        rendererStarted = true;
+        rendererSurfaceAttached = false;
+        // start() begins with an empty event queue, and every window event that arrived while pure mode had no render
+        // thread was queued and is now gone. Rebuild the scene from the live window tree before the first draw.
+        renderer.queueEvent([] { renderer.updateScene(); });
+        __android_log_print(ANDROID_LOG_INFO, "DisplayX", "starting EGL renderer (%s)", reason);
+    }
+    if (!rendererSurfaceAttached) {
+        // Pure DisplayX posted its black parent backdrop through ANativeWindow_lock, which connects the Surface as the
+        // CPU API. EGL cannot connect a window that is still connected to another API, so release it first.
+        releaseCpuApiLocked();
+        renderer.createSurface(surfaceWindow);
+        rendererSurfaceAttached = true;
+        renderer.changeSurface(surfaceWidth, surfaceHeight);
+    }
+    renderer.requestRenderer();
+    return true;
+}
+
+bool prepareEglFallback(void *) {
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    return ensureEglLocked("fallback");
+}
+
+bool hasDisplayableContent() {
+    auto lock = windowManager.windowLock.lock();
+    for (auto &entry : windowManager.getWindowTree()) {
+        Window *w = entry.second.get();
+        if (w != nullptr && !w->destroyed && w->mapped && w->inputOutput && w->enabled
+                && w->width > 1 && w->height > 1 && w->hasContent)
+            return true;
+    }
+    return false;
+}
+
+void ensureEglForContentLocked(bool allowOverlay = false) {
+    if (!directPresenter.isPure() || rendererStarted)
+        return;
+    if (!allowOverlay && (displayx_isDirectShowing() || directPresenter.isContentDirectShowing()))
+        return;
+    if (surfaceWindow == nullptr || surfaceWidth <= 0 || surfaceHeight <= 0)
+        return;
+    if (!hasDisplayableContent())
+        return;
+    // A previous direct frame must not stay on top of the X11 content now being shown (e.g. after returning to a menu).
+    directPresenter.release();
+    contentEglActive.store(true);
+    if (!ensureEglLocked("X11 content"))
+        contentEglActive.store(false);
+}
+
+// Pure DisplayX normally draws nothing itself, but X11 window content (the game's 2D menu or launcher, which is not a
+// DisplayX swapchain) still needs a renderer until the game starts presenting frames directly. Starts the renderer
+// lazily for that content; directShown stops it again as soon as scanout takes over.
+void ensureEglForContent(bool allowOverlay = false) {
+    if (!directPresenter.isPure() || recordingActive.load())
+        return;
+    if (!allowOverlay && displayx_isDirectShowing())
+        return;
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    ensureEglForContentLocked(allowOverlay);
+}
+
+void sinkDirectShown(void *);
+
+// Publishes CPU writes before handing the buffer to someone else (SurfaceFlinger or the GL renderer).
+void waitAndCloseFence(int fence) {
+    if (fence < 0)
+        return;
+    struct pollfd pfd{fence, POLLIN, 0};
+    for (int waited = 0; waited < 100; waited += 5) {
+        if (poll(&pfd, 1, 5) > 0)
+            break;
+    }
+    close(fence);
+}
+
+// X11 window content (a game's menu or launcher) is normally an opaque, full-view X11 window too. Give it the
+// renderer-free path when it qualifies, with the CPU unlock fence so SurfaceFlinger never samples half-drawn pixels.
+int tryDirectContent(Window *window) {
+    if (!directPresenter.isPure() || recordingActive.load() || !window || !window->drawable || !window->drawable->ahb)
+        return DirectPresenter::RETRY;
+    int fence = cpuFlushFence(window->drawable->ahb);
+    int result = directPresenter.presentContent(static_cast<uint32_t>(window->id), window->drawable->ahb, fence);
+    if (result == DirectPresenter::SHOWN) {
+        // The direct frame is on top now: a lazy EGL renderer used for a previous fallback can go away again.
+        sinkDirectShown(nullptr);
+        return result;
+    }
+    // On failure the presenter left the fence to us; make the writes visible before the EGL path samples the buffer.
+    waitAndCloseFence(fence);
+    return result;
+}
+
+// After an X11 window-tree change, refresh the per-window scanout controls and fall back to EGL only when the new
+// scene is no longer eligible for direct scanout.
+void syncDirectWindows() {
+    if (!directPresenter.isPure())
+        return;
+    if (recordingActive.load())
+        return;
+    directPresenter.syncWindows();
+    ensureEglForContent();
+}
+
+void sinkDirectShown(void *) {
+    if (recordingActive.load())
+        return;     // recording keeps the EGL renderer and direct path disabled until it stops
+    contentEglActive.store(false);
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    if (!rendererStarted || !directPresenter.isPure())
+        return;
+    if (rendererSurfaceAttached) {
+        renderer.destroySurface();
+        rendererSurfaceAttached = false;
+    }
+    renderer.stop();
+    rendererStarted = false;
+    backdropPosted = false;
+    ensureParentBackdropLocked();
+    __android_log_print(ANDROID_LOG_INFO, "DisplayX", "direct scanout active: stopped EGL content renderer");
+}
+
+bool sinkSetContent(void *, uint32_t windowId, int drawableId, AHardwareBuffer *buffer) {
+    if (!buffer)
+        return false;
+    AHardwareBuffer_Desc desc{};
+    AHardwareBuffer_describe(buffer, &desc);
+    auto drawable = std::make_unique<struct Drawable>();
+    drawable->id = drawableId;
+    drawable->glTexture = nullptr;
+    drawable->width = static_cast<int>(desc.width);
+    drawable->height = static_cast<int>(desc.height);
+    drawable->format = static_cast<int>(desc.format);
+    drawable->stride = static_cast<int>(desc.stride);
+    drawable->data = nullptr;
+    drawable->ahb = buffer;
+    drawable->sync_fence = -1;
+    drawable->isDirectContent = true;
+    drawable->swapRB = false;
+    if (renderer.displayxSetContent(windowId, drawableId, drawable.get())) {
+        drawable.release();
+        return true;
+    }
+    return false;
+}
+
+bool sinkTouchContent(void *, uint32_t windowId, int drawableId) {
+    return renderer.displayxTouchContent(windowId, drawableId);
+}
+
+void sinkRemoveContent(void *, uint32_t windowId, int drawableId) {
+    renderer.displayxRemoveContent(windowId, drawableId);
+}
+
+DisplayXContentSink displayXSink() {
+    return DisplayXContentSink{nullptr, prepareEglFallback, sinkSetContent, sinkTouchContent, sinkRemoveContent, sinkDirectShown};
+}
+} // namespace
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
@@ -23,8 +325,44 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void*) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_orion_emu_widget_XServerView_nativeInit(JNIEnv *env, jobject thiz, jobject context, jobject xServer) {
+Java_com_orion_emu_widget_XServerView_nativeInit(JNIEnv *env, jobject thiz, jobject context, jobject xServer, jboolean pureDisplayX) {
     windowManager.clear();
+    {
+        std::lock_guard<std::mutex> guard(lifecycleLock);
+        if (rendererStarted) {
+            if (rendererSurfaceAttached) {
+                renderer.destroySurface();
+                rendererSurfaceAttached = false;
+            }
+            renderer.stop();
+            rendererStarted = false;
+        }
+        if (surfaceWindow != nullptr) {
+            ANativeWindow_release(surfaceWindow);
+            surfaceWindow = nullptr;
+        }
+        surfaceWidth = 0;
+        surfaceHeight = 0;
+    }
+    backdropPosted = false;
+    backdropWidth = 0;
+    backdropHeight = 0;
+    cpuApiConnected = false;
+    contentEglActive.store(false);
+    fullscreenState.store(false);
+    directPresenter.destroySurface();
+    directPresenter.release();
+    directPresenter.clearCursor();
+    directPresenter.setVisible(true);
+    directPresenter.setWindowManager(&windowManager);
+    directPresenter.setPure(pureDisplayX != 0);
+    recordingActive.store(false);
+    displayx_setRecording(false);
+    displayx_setPureDisplayX(pureDisplayX != 0);
+    directPresenter.setFullscreen(false);
+    directPresenter.setScreenArea(0, 0, 0, 0);
+    renderer.pureDisplayX = pureDisplayX != 0;
+    displayx_setPureDisplayX(pureDisplayX != 0);
 
     jobject windowManagerObj = env->GetObjectField(xServer, cache.windowManager);
     jobject inputDeviceManagerObj = env->GetObjectField(xServer, cache.inputDeviceManager);
@@ -160,7 +498,12 @@ Java_com_orion_emu_widget_XServerView_nativeInit(JNIEnv *env, jobject thiz, jobj
     renderer.xServer = &xserver;
     
     renderer.setTextureFilter(isDisplayActivity ? env->GetIntField(context, cache.textureFilter) : 1);
-    renderer.start();
+    if (pureDisplayX == 0) {
+        renderer.start();
+        std::lock_guard<std::mutex> guard(lifecycleLock);
+        rendererStarted = true;
+    }
+    syncDirectCursor(env);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -233,6 +576,8 @@ Java_com_orion_emu_widget_XServerView_nativeMapWindow(JNIEnv *env, jobject thiz,
     
     renderer.queueEvent([]{ renderer.updateScene(); });
     renderer.requestRenderer();
+    syncDirectWindows();
+    syncDirectCursor(env);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -245,6 +590,8 @@ Java_com_orion_emu_widget_XServerView_nativeUnmapWindow(JNIEnv *env, jobject thi
     
     renderer.queueEvent([]{ renderer.updateScene(); });
     renderer.requestRenderer();
+    syncDirectWindows();
+    syncDirectCursor(env);
 }
 
 static void destroyWindowResourcesOnRenderThread(Window *window) {
@@ -292,6 +639,11 @@ Java_com_orion_emu_widget_XServerView_nativeDestroyWindow(JNIEnv *env, jobject t
         std::lock_guard<std::mutex> dLock(window->directLock);
         window->destroyed = true;
     }
+    if (directPresenter.isPure()) {
+        directPresenter.forgetWindow(static_cast<uint32_t>(id));
+        syncDirectWindows();
+        syncDirectCursor(env);
+    }
 
     renderer.queueEvent([window] {
         destroyWindowResourcesOnRenderThread(window.get());
@@ -329,6 +681,7 @@ Java_com_orion_emu_widget_XServerView_nativeCreateCursor(JNIEnv *env, jobject th
     cursor->visible = env->CallBooleanMethod(cursorObj, cache.cursorIsVisible);
    
     cursorManager.addCursor(cursor->id, std::move(cursor));
+    syncDirectCursor(env);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -337,16 +690,27 @@ Java_com_orion_emu_widget_XServerView_nativeFreeCursor(JNIEnv *env, jobject thiz
     if (!cursor)
         return;
     
+    if (directPresenter.isPure()) {
+        jobject pointWindowObj = env->CallObjectMethod(xserver.inputDeviceManager, cache.getPointWindow);
+        if (pointWindowObj != nullptr) {
+            jint id = env->GetIntField(pointWindowObj, cache.windowID);
+            env->DeleteLocalRef(pointWindowObj);
+            auto pointWindow = windowManager.getWindow(id);
+            if (pointWindow && pointWindow->cursor == cursor) pointWindow->cursor = nullptr;
+        }
+        syncDirectCursor(env);
+    }
     renderer.queueEvent([cursor] { 
         JNIEnv *env = cache.getEnv();
         if (cursor->image->glTexture != nullptr)
             renderer.destroyTexture(cursor->image->glTexture.get()); 
             
         jobject pointWindowObj = env->CallObjectMethod(xserver.inputDeviceManager, cache.getPointWindow);
-        jint id = env->GetIntField(pointWindowObj, cache.windowID);
+        jint id = pointWindowObj != nullptr ? env->GetIntField(pointWindowObj, cache.windowID) : -1;
+        if (pointWindowObj != nullptr) env->DeleteLocalRef(pointWindowObj);
         auto pointWindow = windowManager.getWindow(id);
-        if (pointWindow && pointWindow->cursor == cursor) pointWindow->cursor = nullptr;     
-            
+        if (pointWindow && pointWindow->cursor == cursor) pointWindow->cursor = nullptr;
+        syncDirectCursor(env);
         cursorManager.removeCursor(env, cursor);
     });
 }
@@ -371,6 +735,7 @@ Java_com_orion_emu_widget_XServerView_nativeBindCursor(JNIEnv *env, jobject thiz
     }
     
     renderer.requestRenderer();
+    syncDirectCursor(env);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -381,6 +746,7 @@ Java_com_orion_emu_widget_XServerView_nativePointerMove(JNIEnv *env, jclass obj,
     // A pointer that is not drawn (games that take the mouse hide it, and Wine reports where it is on every move) and
     // that moves nothing else (the follow and zoom views) changes nothing in the picture: a frame for each move would
     // only take the GPU from the game.
+    syncDirectCursor(env);
     bool moves = renderer.screenOffsetYRelativeToCursor || (renderer.magnifierEnabled && renderer.magnifierZoom != 1.0f);
     if (renderer.cursorVisible || moves)
         renderer.requestRenderer(false);
@@ -399,6 +765,8 @@ Java_com_orion_emu_widget_XServerView_nativeChangeWindowZOrder(JNIEnv *env, jobj
     
     renderer.queueEvent([]{ renderer.updateScene(); });
     renderer.requestRenderer();
+    syncDirectWindows();
+    syncDirectCursor(env);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -436,6 +804,8 @@ Java_com_orion_emu_widget_XServerView_nativeUpdateWindowGeometry(JNIEnv *env, jo
         renderer.queueEvent([]{ renderer.updateScene(); });
     }
     renderer.requestRenderer();
+    syncDirectWindows();
+    syncDirectCursor(env);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -447,7 +817,33 @@ Java_com_orion_emu_widget_XServerView_nativeUpdateWindowContent(JNIEnv *env, jcl
     window->hasContent = true;
     
     renderer.markContentUpdate(id, false);
+    // A stale 2D redraw of the window whose DisplayX swapchain is currently being scanned out must not replace the
+    // live game frame (and must not pull the renderer back in).
+    if (directPresenter.isDisplayXWindow(static_cast<uint32_t>(id)))
+        return;
+    if (window.get() == windowManager.getRootWindow()) {
+        if (!directPresenter.isPure() || (!displayx_isDirectShowing() && !directPresenter.isContentDirectShowing())) {
+            renderer.requestRenderer();
+            ensureEglForContent();
+        }
+        return;
+    }
+    // Only try to hand X11 content straight to SurfaceFlinger when it qualifies (an opaque full-view window).
+    // Checking first avoids flushing/waiting on the CPU buffer for every 2D draw operation of a normal menu that
+    // the EGL fallback is going to render anyway.
+    int direct = DirectPresenter::RETRY;
+    if (!recordingActive.load() && directPresenter.contentCanScanOut(static_cast<uint32_t>(id)))
+        direct = tryDirectContent(window.get());
+    if (direct == DirectPresenter::SHOWN)
+        return;
+    if (direct == DirectPresenter::BLOCKED
+            && (displayx_isDirectShowing() || directPresenter.isContentDirectShowing()))
+        return;     // an occluded window behind the live direct frame; nothing to fall back for
     renderer.requestRenderer();
+    if (window->mapped && window->enabled && !window->isHidden())
+        ensureEglForContent(true);
+    else
+        ensureEglForContent();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -466,6 +862,8 @@ Java_com_orion_emu_widget_XServerView_nativeReparentWindow(JNIEnv *env, jobject 
     renderer.queueEvent([window]{ renderer.updateWindowPosition(window.get()); });
     renderer.queueEvent([]{ renderer.updateScene(); });
     renderer.requestRenderer();
+    syncDirectWindows();
+    syncDirectCursor(env);
 }
 
 
@@ -476,9 +874,10 @@ Java_com_orion_emu_widget_XServerView_nativeFilterState(JNIEnv *env, jobject thi
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeToggleFullscreen(JNIEnv *env, jobject thiz) {
-    renderer.toggleFullscreen = true;
-    
-    renderer.requestRenderer();
+    const bool now = !fullscreenState.load();
+    fullscreenState.store(now);
+    directPresenter.setFullscreen(now);
+    renderer.setFullscreen(now);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -488,12 +887,16 @@ Java_com_orion_emu_widget_XServerView_nativeSetScreenArea(JNIEnv *env, jobject t
     renderer.areaWidth = width;
     renderer.areaHeight = height;
     renderer.areaChanged = true;
+    directPresenter.setScreenArea(x, y, width, height);
     renderer.requestRenderer();
+    if (directPresenter.isPure())
+        syncDirectWindows();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeSetCursorVisible(JNIEnv *env, jobject thiz, jboolean visible) {
     renderer.cursorVisible = visible;
+    syncDirectCursor(env);
     renderer.requestRenderer();
 }
 
@@ -537,17 +940,37 @@ Java_com_orion_emu_XServerDisplayActivity_nativeRegisterDisplayXFrameCallback(JN
 }
 
 /** Tells the activity a DisplayX frame was handed over, so the HUD's frame counter sees it. */
-void displayx_notifyFrame(int windowId) {
-    if (!g_displayXActivity || !g_displayXFrameMethod || !cache.vm) return;
+namespace {
+struct JniThreadEnv {
     JNIEnv *env = nullptr;
     bool attached = false;
-    if (cache.vm->GetEnv((void **) &env, JNI_VERSION_1_6) != JNI_OK) {
-        if (cache.vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
-        attached = true;
+    ~JniThreadEnv() {
+        if (attached && cache.vm != nullptr)
+            cache.vm->DetachCurrentThread();
     }
+    JNIEnv *get() {
+        if (env != nullptr) return env;
+        if (cache.vm == nullptr) return nullptr;
+        if (cache.vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+            env = nullptr;
+            if (cache.vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+                env = nullptr;
+                return nullptr;
+            }
+            attached = true;
+        }
+        return env;
+    }
+};
+}
+
+void displayx_notifyFrame(int windowId) {
+    if (!g_displayXActivity || !g_displayXFrameMethod) return;
+    thread_local JniThreadEnv threadEnv;
+    JNIEnv *env = threadEnv.get();
+    if (env == nullptr) return;
     env->CallVoidMethod(g_displayXActivity, g_displayXFrameMethod, windowId);
     if (env->ExceptionCheck()) env->ExceptionClear();
-    if (attached) cache.vm->DetachCurrentThread();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -558,12 +981,90 @@ Java_com_orion_emu_widget_XServerView_nativeSetDisplayXFpsLimit(JNIEnv *env, job
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetDisplayXScanout(JNIEnv *env, jobject thiz, jboolean allowed) {
+    (void) env;
+    (void) thiz;
+    displayx_setScanoutAllowed(allowed != 0);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetPureDisplayX(JNIEnv *env, jobject thiz, jboolean enabled) {
+    (void) env;
+    (void) thiz;
+    const bool pure = enabled != 0;
+    renderer.pureDisplayX = pure;
+    directPresenter.setPure(pure);
+    displayx_setPureDisplayX(pure);
+    displayx_setHudFpsFromPresents(pure);
+    {
+        std::lock_guard<std::mutex> guard(lifecycleLock);
+        contentEglActive.store(false);
+        if (pure) {
+            if (rendererStarted) {
+                if (rendererSurfaceAttached) {
+                    renderer.destroySurface();
+                    rendererSurfaceAttached = false;
+                }
+                renderer.stop();
+                rendererStarted = false;
+                backdropPosted = false;
+            }
+            ensureParentBackdropLocked();
+            ensureEglForContentLocked();
+        } else {
+            if (!rendererStarted) {
+                renderer.start();
+                rendererStarted = true;
+                rendererSurfaceAttached = false;
+                renderer.queueEvent([] { renderer.updateScene(); });
+            }
+            if (surfaceWindow != nullptr && !rendererSurfaceAttached) {
+                renderer.createSurface(surfaceWindow);
+                rendererSurfaceAttached = true;
+                if (surfaceWidth > 0 && surfaceHeight > 0)
+                    renderer.changeSurface(surfaceWidth, surfaceHeight);
+            }
+            renderer.requestRenderer();
+        }
+    }
+    syncDirectCursor(env);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetHudFpsFromDisplayX(JNIEnv *env, jobject thiz, jboolean fromPresents) {
+    (void) env;
+    (void) thiz;
+    displayx_setHudFpsFromPresents(fromPresents != 0);
+}
+
+// The renderer's own swap behavior: "mailbox", "fifo" (V-Sync), "immediate", or "relaxed".
+extern "C" JNIEXPORT void JNICALL
+Java_com_orion_emu_widget_XServerView_nativeSetPresentMode(JNIEnv *env, jobject thiz, jstring mode) {
+    (void) thiz;
+    int value = 1;      // V-Sync
+    if (mode != nullptr) {
+        const char *s = env->GetStringUTFChars(mode, nullptr);
+        if (s != nullptr) {
+            if (strcmp(s, "mailbox") == 0) value = 0;
+            else if (strcmp(s, "immediate") == 0) value = 2;
+            else if (strcmp(s, "relaxed") == 0) value = 3;
+            env->ReleaseStringUTFChars(mode, s);
+        }
+    }
+    renderer.setPresentMode(value);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeSetDisplayX(JNIEnv *env, jobject thiz, jboolean enabled) {
     (void) env;
     (void) thiz;
-    renderer.displayX = enabled != 0;
-    if (enabled) displayx_start(&renderer);
-    else displayx_stop();
+    if (enabled) {
+        if (!displayx_start(&directPresenter, displayXSink()))
+            __android_log_print(ANDROID_LOG_ERROR, "DisplayX", "DisplayX server did not start");
+    } else {
+        displayx_stop();
+        directPresenter.release();
+    }
     renderer.requestRenderer();
 }
 
@@ -638,6 +1139,31 @@ Java_com_orion_emu_widget_XServerView_nativeStartRecording(JNIEnv *env, jobject 
     ANativeWindow *encoderWindow = ANativeWindow_fromSurface(env, surface);
     if (!encoderWindow)
         return JNI_FALSE;
+    if (directPresenter.isPure()) {
+        // Pure DisplayX has no EGL renderer; recording copies frames on one, so bring the lazy EGL renderer up for the
+        // duration of the recording (and route DisplayX frames through it). Direct scanout returns after stop.
+        recordingActive.store(true);
+        displayx_setRecording(true);
+        bool started = false;
+        {
+            std::lock_guard<std::mutex> guard(lifecycleLock);
+            directPresenter.release();
+            started = ensureEglLocked("recording");
+        }
+        if (started) {
+            renderer.requestRenderer();
+            started = renderer.startRecording(encoderWindow, fps);
+        } else {
+            ANativeWindow_release(encoderWindow);
+        }
+        if (!started) {
+            recordingActive.store(false);
+            displayx_setRecording(false);
+        }
+        __android_log_print(started ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, "DisplayX",
+                "Pure DisplayX recording: %s", started ? "using EGL renderer" : "could not start");
+        return started ? JNI_TRUE : JNI_FALSE;
+    }
     return renderer.startRecording(encoderWindow, fps) ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -646,6 +1172,10 @@ Java_com_orion_emu_widget_XServerView_nativeStopRecording(JNIEnv *env, jobject t
     (void) env;
     (void) thiz;
     renderer.stopRecording();
+    if (recordingActive.exchange(false)) {
+        displayx_setRecording(false);
+        __android_log_print(ANDROID_LOG_INFO, "DisplayX", "Pure DisplayX recording stopped: returning to direct scanout");
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -741,32 +1271,112 @@ Java_com_orion_emu_widget_XServerView_nativeSetWindowClassName(JNIEnv *env, jobj
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeCreateSurface(JNIEnv *env, jobject thiz, jobject surface) {
     ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
-    renderer.createSurface(window);
+    if (window == nullptr)
+        return;
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    if (surfaceWindow != nullptr) {
+        directPresenter.destroySurface();
+        if (rendererStarted && rendererSurfaceAttached) {
+            renderer.destroySurface();
+            rendererSurfaceAttached = false;
+        }
+        ANativeWindow_release(surfaceWindow);
+    }
+    surfaceWindow = window;
+    backdropPosted = false;
+    cpuApiConnected = false;
+    directPresenter.setSurface(window, surfaceWidth, surfaceHeight);
+    if (rendererStarted) {
+        renderer.createSurface(window);
+        rendererSurfaceAttached = true;
+    } else if (directPresenter.isPure()) {
+        ensureParentBackdropLocked();
+        ensureEglForContentLocked();
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeDestroySurface(JNIEnv *env, jobject thiz) {
-    renderer.destroySurface();
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    directPresenter.destroySurface();
+    if (rendererStarted && rendererSurfaceAttached) {
+        renderer.destroySurface();
+        rendererSurfaceAttached = false;
+    }
+    if (surfaceWindow != nullptr) {
+        ANativeWindow_release(surfaceWindow);
+        surfaceWindow = nullptr;
+    }
+    surfaceWidth = 0;
+    surfaceHeight = 0;
+    backdropPosted = false;
+    cpuApiConnected = false;
+    backdropWidth = 0;
+    backdropHeight = 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeChangeSurface(JNIEnv *env, jobject thiz, jint width, jint height) {
-    renderer.changeSurface(width, height);
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    surfaceWidth = width;
+    surfaceHeight = height;
+    if (!rendererStarted && directPresenter.isPure())
+        ensureParentBackdropLocked();
+    directPresenter.changeSurface(width, height);
+    if (rendererStarted && rendererSurfaceAttached)
+        renderer.changeSurface(width, height);
+    if (!rendererStarted && directPresenter.isPure())
+        ensureEglForContentLocked();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativePause(JNIEnv *env, jobject thiz) {
-    renderer.pause();
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    directPresenter.setVisible(false);
+    if (rendererStarted)
+        renderer.pause();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeResume(JNIEnv *env, jobject thiz) {
-    renderer.resume();
+    std::lock_guard<std::mutex> guard(lifecycleLock);
+    directPresenter.setVisible(true);
+    if (rendererStarted)
+        renderer.resume();
+    else
+        ensureEglForContentLocked();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_orion_emu_widget_XServerView_nativeStop(JNIEnv *env, jobject thiz) {
-    renderer.stop();
+    displayx_stop();
+    contentEglActive.store(false);
+    recordingActive.store(false);
+    displayx_setRecording(false);
+    {
+        std::lock_guard<std::mutex> guard(lifecycleLock);
+        directPresenter.destroySurface();
+        directPresenter.release();
+        directPresenter.clearCursor();
+        if (rendererStarted) {
+            if (rendererSurfaceAttached) {
+                renderer.destroySurface();
+                rendererSurfaceAttached = false;
+            }
+            renderer.stop();
+            rendererStarted = false;
+        }
+        if (surfaceWindow != nullptr) {
+            ANativeWindow_release(surfaceWindow);
+            surfaceWindow = nullptr;
+        }
+        surfaceWidth = 0;
+        surfaceHeight = 0;
+        backdropPosted = false;
+        cpuApiConnected = false;
+        backdropWidth = 0;
+        backdropHeight = 0;
+    }
     windowManager.clear();
 }
 

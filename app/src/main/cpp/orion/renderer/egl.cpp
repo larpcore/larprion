@@ -6,9 +6,16 @@
 #include <cmath>
 #include <future>
 #include <android/bitmap.h>
+#include <dlfcn.h>
 
 #define LOG_TAG "EGLRenderer"
 #define printf(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+
+// HAL_PIXEL_FORMAT_BGRA_8888: the AHardwareBuffer format DisplayX's Vulkan layer creates for VK_FORMAT_B8G8R8A8.
+// Older NDK headers do not name it.
+#ifndef AHARDWAREBUFFER_FORMAT_B8G8R8A8_UNORM
+#define AHARDWAREBUFFER_FORMAT_B8G8R8A8_UNORM 5
+#endif
 
 void EGLRenderer::start() {
     if (renderingThread.joinable()) {
@@ -41,6 +48,59 @@ void EGLRenderer::requestRenderer(bool sceneChanged) {
     auto lock = renderLock.lock();
     requestUpdate = true;
     renderLock.notify();
+}
+
+void EGLRenderer::setPresentMode(int mode) {
+    if (mode < 0 || mode > 3)
+        mode = 1;
+    presentMode = mode;
+    requestRenderer();
+}
+
+void EGLRenderer::setFullscreen(bool enabled) {
+    requestedFullscreen.store(enabled ? 1 : 0);
+    requestRenderer();
+}
+
+// The swap interval has to be set on the render thread while the surface is current. FIFO waits for the screen; the
+// others hand the frame over without waiting (Android's compositor still shows the newest frame without tearing).
+// Relaxed is paced below in swapBuffers so a frame that is late goes out at once instead of waiting a full refresh.
+void EGLRenderer::applyPresentMode() {
+    if (display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE)
+        return;
+    const int mode = presentMode.load();
+    if (mode == appliedPresentMode)
+        return;
+    const int interval = mode == 1 ? 1 : 0;
+    if (eglSwapInterval(display, interval) == EGL_TRUE) {
+        appliedPresentMode = mode;
+        nextRefresh = {};
+        static const char *names[] = { "mailbox", "V-Sync (fifo)", "immediate", "relaxed V-Sync" };
+        __android_log_print(ANDROID_LOG_INFO, "PresentMode", "%s (swap interval %d)", names[mode], interval);
+    }
+}
+
+EGLBoolean EGLRenderer::swapBuffers(bool timed) {
+    applyPresentMode();
+    if (!timed && presentMode.load() == 3) {
+        // Relaxed V-Sync: in step with the screen while on time, but a late frame is shown at once.
+        using clock = std::chrono::steady_clock;
+        const float hz = xServer && xServer->refreshRate >= 20.0f ? xServer->refreshRate : 60.0f;
+        const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / hz));
+        auto now = clock::now();
+        if (nextRefresh.time_since_epoch().count() == 0 || now - nextRefresh > period * 2)
+            nextRefresh = now;
+        if (now < nextRefresh) {
+            std::this_thread::sleep_until(nextRefresh);
+            now = clock::now();
+        }
+        nextRefresh += period;
+        if (nextRefresh <= now)
+            nextRefresh = now + period;       // late: start the cadence again from now
+    }
+    EGLBoolean swapped = eglSwapBuffers(display, surface);
+    displayx_frameSwapped();
+    return swapped;
 }
 
 void EGLRenderer::createSurface(ANativeWindow *window) {
@@ -276,9 +336,13 @@ EGLBoolean EGLRenderer::drawFrame() {
         viewportNeedsUpdate = true;
     }
 
-    if (toggleFullscreen) {
+    if (toggleFullscreen.exchange(false)) {
         fullscreen = !fullscreen;
-        toggleFullscreen = false;
+        viewportNeedsUpdate = true;
+    }
+    int requested = requestedFullscreen.exchange(-1);
+    if (requested >= 0) {
+        fullscreen.store(requested != 0);
         viewportNeedsUpdate = true;
     }
         
@@ -332,7 +396,7 @@ EGLBoolean EGLRenderer::drawFrame() {
         setScissorEnabled(false);
     }
     
-    EGLBoolean swapped = eglSwapBuffers(display, surface); displayx_frameSwapped();
+    EGLBoolean swapped = swapBuffers(false);
     recorder.flush(display, surface, context);
     return swapped;
 }
@@ -449,7 +513,7 @@ void EGLRenderer::prepareDisplayTransform() {
     if (magnifierEnabled) {
         float pointerX = 0;
         float pointerY = 0;
-        float magnifierZoom = !screenOffsetYRelativeToCursor ? this->magnifierZoom : 1.0f;
+        float magnifierZoom = !screenOffsetYRelativeToCursor.load() ? this->magnifierZoom.load() : 1.0f;
 
         if (magnifierZoom != 1.0f) {
             pointerX = std::clamp((cursorManager->pointer.posX - shownOriginX()) * magnifierZoom - shownWidth() * 0.5f, 0.0f, shownWidth() * std::abs(1.0f - magnifierZoom));
@@ -672,7 +736,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
                 }
             }
             presentScene(frameGen.realTexture(), sceneWidth, sceneHeight);
-            result = eglSwapBuffers(display, surface); displayx_frameSwapped();
+            result = swapBuffers(false);
             recorder.flush(display, surface, context);
             viewportNeedsUpdate = true;
             return true;
@@ -773,7 +837,7 @@ bool EGLRenderer::drawFrameGenerated(EGLBoolean &result) {
     auto swap = [&](bool timed, clock::time_point when) {
         if (timed && presentationTime)
             presentationTime(display, surface, (EGLnsecsANDROID) std::chrono::duration_cast<std::chrono::nanoseconds>(when.time_since_epoch()).count());
-        result = eglSwapBuffers(display, surface); displayx_frameSwapped();
+        result = swapBuffers(timed);
         recorder.flush(display, surface, context);
         fgShownSince++;
     };
@@ -903,9 +967,9 @@ void EGLRenderer::chooseFilter() {
     if (rootWidth <= 0 || rootHeight <= 0 || surfaceWidth <= 0 || surfaceHeight <= 0)
         return;
     
-    float scaleX = static_cast<float>(fullscreen ? surfaceWidth : viewTransformation.viewWidth) / rootWidth;
-    float scaleY = static_cast<float>(fullscreen ? surfaceHeight : viewTransformation.viewHeight) / rootHeight;
-    float scale = std::max(scaleX, scaleY) * (magnifierEnabled ? magnifierZoom : 1.0f);
+    float scaleX = static_cast<float>(fullscreen.load() ? surfaceWidth.load() : viewTransformation.viewWidth) / rootWidth;
+    float scaleY = static_cast<float>(fullscreen.load() ? surfaceHeight.load() : viewTransformation.viewHeight) / rootHeight;
+    float scale = std::max(scaleX, scaleY) * (magnifierEnabled.load() ? magnifierZoom.load() : 1.0f);
     filterScale = scale;
     
     AutoFilter::Kind before = filterChoice.kind;
@@ -1428,10 +1492,8 @@ void EGLRenderer::createEGLSurface(ANativeWindow *window) {
         return;
     }
 
-    if (displayX.load()) {
-        if (!displayx_start(this))
-            printf("DisplayX server did not start");
-    }
+    appliedPresentMode = -1;
+    applyPresentMode();
 
     glFrontFace(GL_CCW);
     glDisable(GL_CULL_FACE);
@@ -1868,6 +1930,7 @@ void EGLRenderer::displayxRemoveContent(uint32_t windowId, int drawableId) {
     requestRenderer();
 }
 
+
 void EGLRenderer::destroyTexture(GLTexture* texture) {
     if (!texture) 
         return;
@@ -1886,10 +1949,10 @@ void EGLRenderer::destroyEGLSurface() {
     if (display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE)
         eglDestroySurface(display, surface);
     surface = EGL_NO_SURFACE;
+    appliedPresentMode = -1;
 }
 
 void EGLRenderer::destroyEGLContext() {
-    displayx_stop();
     recorder.stop(display);
     frameGen.destroy();
     {
@@ -2104,6 +2167,7 @@ void EGLRenderer::setControlsThumb(float x, float y, float radius, float alpha, 
 }
 
 void EGLRenderer::showControls(bool shown) {
+    if (pureDisplayX.load()) shown = false;
     controlsShown = shown;
     requestRenderer(false);
 }
@@ -2117,7 +2181,7 @@ void EGLRenderer::nudgeControls() {
 // whatever view the picture has; nothing else of the frame is touched, and with no control shown nothing is drawn at all.
 void EGLRenderer::renderControls() {
     lastFrameNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (!controlsShown.load())
+    if (pureDisplayX.load() || !controlsShown.load())
         return;
 
     struct Place { GLuint texture; int x, y, w, h; };

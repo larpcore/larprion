@@ -1,6 +1,6 @@
 #include "displayx_server.hpp"
 
-#include "egl.hpp"
+#include "direct_presenter.hpp"
 
 #include <android/hardware_buffer.h>
 #include <android/log.h>
@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <deque>
 #include <cstring>
 #include <map>
@@ -42,28 +43,56 @@ constexpr int DISPLAYX_DRAWABLE_BASE = 1 << 20;
 
 struct Image {
     AHardwareBuffer *ahb = nullptr;
-    Drawable *drawable = nullptr; // owned by the window's direct slots once handed over
+    bool hasContent = false;      // the EGL sink holds a drawable for this image under drawableId
+    int drawableId = 0;
 };
 
 std::atomic<int> fpsLimit{0};
+std::atomic<bool> pureDisplayX{false};
+std::atomic<bool> fallbackActive{false};
+std::atomic<bool> directShowing{false};
+std::atomic<bool> recordingActive{false};
+std::atomic<bool> hudFpsFromPresents{false};
+
+// VkPresentModeKHR values (the layer maps its own modes to these; the server never sees the enum header)
+constexpr uint32_t PM_IMMEDIATE = 0;
+constexpr uint32_t PM_MAILBOX = 1;
 
 struct Swapchain {
     int ownerFd = -1;
     uint32_t window = 0;
+    uint32_t presentMode = 2; // VkPresentModeKHR FIFO until the create packet says otherwise
     uint32_t colorSpace = 0;
     float hdr[12] = {};
     bool hdrSet = false;
     int32_t lastPresented = -1;
+    int32_t previousPresented = -1;
     int64_t lastShownNs = 0;
+    int64_t nextPresentNs = 0;
     std::vector<Image> images;
 };
 
 std::mutex lock;
 std::condition_variable swappedCv;
+std::mutex paceMutex;
+std::condition_variable paceCv;
 std::atomic<uint64_t> swapCounter{0};
 std::atomic<uint64_t> presentCounter{0};
 std::atomic<bool> running{false};
 std::map<uint64_t, std::shared_ptr<Swapchain>> swapchains;
+DirectPresenter *presenter = nullptr;
+
+void clearDirectIfNoSwapchains() {
+    bool empty = false;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        empty = swapchains.empty();
+        if (empty)
+            directShowing.store(false);
+    }
+    if (empty && presenter)
+        presenter->clearDisplayX();
+}
 
 uint64_t swapchainKey(int fd, uint8_t id) {
     return (static_cast<uint64_t>(static_cast<uint32_t>(fd)) << 8) | id;
@@ -84,14 +113,13 @@ std::condition_variable queueCv;
 std::thread dispatchThread;
 int listenFd = -1;
 std::thread acceptThread;
-EGLRenderer *renderer = nullptr;
+DisplayXContentSink sink;
 
 void releaseSwapchain(const std::shared_ptr<Swapchain> &swapchain) {
     for (auto &image : swapchain->images) {
-        if (image.drawable && renderer) {
-            int drawableId = image.drawable->id;
-            renderer->displayxRemoveContent(swapchain->window, drawableId);
-            image.drawable = nullptr;
+        if (image.hasContent && sink.removeContent) {
+            sink.removeContent(sink.context, swapchain->window, image.drawableId);
+            image.hasContent = false;
         }
         if (image.ahb) {
             AHardwareBuffer_release(image.ahb);
@@ -151,6 +179,7 @@ void waitFence(int fd) {
 }
 
 void dispatchLoop() {
+    using clock = std::chrono::steady_clock;
     while (true) {
         QueuedFrame frame;
         std::vector<uint32_t> dropped;
@@ -178,7 +207,145 @@ void dispatchLoop() {
             auto it = swapchains.find(swapchainKey(frame.clientFd, frame.swapId));
             if (it != swapchains.end()) swapchain = it->second;
         }
-        if (!swapchain || frame.index >= swapchain->images.size() || !swapchain->images[frame.index].ahb || !renderer) {
+        if (!swapchain || frame.index >= swapchain->images.size() || !swapchain->images[frame.index].ahb) {
+            if (frame.fenceFd >= 0) close(frame.fenceFd);
+            std::vector<uint32_t> released = dropped;
+            released.push_back(frame.index);
+            presentComplete(frame.clientFd, frame.swapId, frame.presentId, released);
+            continue;
+        }
+        // the frame limiter, before the frame is shown: holding the completion alone does not
+        // slow a mailbox guest, which never waits for it (the X11 limiter's guest does)
+        {
+            int limit = fpsLimit.load();
+            if (limit > 0) {
+                const int64_t period = 1000000000LL / limit;
+                int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        clock::now().time_since_epoch()).count();
+                int64_t showAt = now;
+                if (swapchain->nextPresentNs != 0 && now - swapchain->nextPresentNs <= period * 4
+                        && swapchain->nextPresentNs - now <= period * 2)
+                    showAt = swapchain->nextPresentNs;
+                if (showAt > now) {
+                    std::unique_lock<std::mutex> wait(paceMutex);
+                    paceCv.wait_until(wait, clock::time_point(std::chrono::nanoseconds(showAt)),
+                            [] { return !running.load(); });
+                }
+                if (!running.load()) {
+                    if (frame.fenceFd >= 0) close(frame.fenceFd);
+                    return;
+                }
+                now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        clock::now().time_since_epoch()).count();
+                swapchain->lastShownNs = now;
+                swapchain->nextPresentNs = showAt + period;
+                if (swapchain->nextPresentNs <= now)
+                    swapchain->nextPresentNs = now + period;
+            }
+        }
+        const bool pure = pureDisplayX.load();
+        const bool recording = pure && recordingActive.load();
+        const bool needDirect = pure && !fallbackActive.load() && !recording;
+        bool useEgl = false;
+        if (needDirect) {
+            bool shownDirect = false;
+            if (presenter) {
+                // The game's own buffer goes straight to the window. Conditions that can resolve later (window mapping,
+                // a dialog closing) stay retryable without latching a permanent EGL fallback.
+                int scanFence = frame.fenceFd >= 0 ? dup(frame.fenceFd) : -1;
+                if (frame.fenceFd < 0 || scanFence >= 0) {
+                    int result = presenter->present(swapchain->window, swapchain->images[frame.index].ahb, scanFence,
+                            nullptr, nullptr);
+                    if (result == DirectPresenter::SHOWN) {
+                        if (frame.fenceFd >= 0) {
+                            close(frame.fenceFd);
+                            frame.fenceFd = -1;
+                        }
+                        directShowing.store(true);
+                        if (hudFpsFromPresents.load())
+                            displayx_notifyFrame(static_cast<int>(swapchain->window));
+                        // Do not wait for ASurfaceTransaction completion callbacks to hand images back: they are not
+                        // reliable on every device, and waiting for one holds the whole swapchain (single-digit FPS
+                        // or acquire timeouts). Keep the newest two direct frames in flight (one on screen, one about
+                        // to latch) and release the one before those plus every dropped frame right away. That leaves
+                        // the guest a free image every frame while still never overwriting the buffer being scanned out.
+                        std::vector<uint32_t> released = dropped;
+                        if (swapchain->previousPresented >= 0
+                                && swapchain->previousPresented != static_cast<int32_t>(frame.index))
+                            released.push_back(static_cast<uint32_t>(swapchain->previousPresented));
+                        swapchain->previousPresented = swapchain->lastPresented;
+                        swapchain->lastPresented = static_cast<int32_t>(frame.index);
+                        {
+                            static std::atomic<int> shownLogs{0};
+                            int sn = shownLogs.fetch_add(1);
+                            if (sn < 12 || (sn % 120) == 0) {
+                                char list[64] = {};
+                                size_t at = 0;
+                                for (uint32_t idx : released)
+                                    at += snprintf(list + at, sizeof(list) - at, "%u,", idx);
+                                DX_LOGI("SHOWN #%d swap=%u image=%u presentId=%llu released=%zu [%s]",
+                                        sn, (unsigned) frame.swapId, frame.index,
+                                        (unsigned long long) frame.presentId, released.size(), list);
+                            }
+                        }
+                        presentComplete(frame.clientFd, frame.swapId, frame.presentId, released);
+                        // The direct frame is on top now; a renderer that was only drawing X11 content (a menu or
+                        // launcher) can be stopped so Pure DisplayX runs renderer-free from here on.
+                        if (sink.directShown)
+                            sink.directShown(sink.context);
+                        shownDirect = true;
+                    } else {
+                        static std::atomic<int> failLogs{0};
+                        int fn = failLogs.fetch_add(1);
+                        if (fn < 12 || (fn % 120) == 0)
+                            DX_LOGE("direct present failed #%d result=%d swap=%u image=%u", fn, result,
+                                    (unsigned) frame.swapId, frame.index);
+                        if (scanFence >= 0)
+                            close(scanFence);
+                        if (result == DirectPresenter::UNSUPPORTED)
+                            fallbackActive.store(true);
+                    }
+                }
+            }
+            if (shownDirect)
+                continue;
+            if (!running.load()) {
+                if (frame.fenceFd >= 0) close(frame.fenceFd);
+                return;
+            }
+            // Direct scanout cannot show this frame right now (older Android, unsupported buffer, a dialog over the
+            // game, or the window is still settling): use the EGL renderer for this frame instead of leaving the
+            // screen black or frozen. Only an unsupported API/format latches the fallback; occlusion stays retryable
+            // so the scene can return to direct scanout when the dialog closes or the game comes back.
+            if (sink.prepareFallback && sink.prepareFallback(sink.context)) {
+                directShowing.store(false);
+                if (presenter)
+                    presenter->release();
+                useEgl = true;
+            } else {
+                if (frame.fenceFd >= 0) {
+                    close(frame.fenceFd);
+                    frame.fenceFd = -1;
+                }
+                std::vector<uint32_t> released = dropped;
+                released.push_back(frame.index);
+                presentComplete(frame.clientFd, frame.swapId, frame.presentId, released);
+                continue;
+            }
+        } else if (!pure || fallbackActive.load()) {
+            useEgl = true;
+        } else if (recording) {
+            // Recording needs the EGL renderer, which copies each finished frame into the encoder's surface. Start it
+            // lazily and remove any direct surface so the EGL picture is visible; direct scanout resumes after stop.
+            if (sink.prepareFallback && sink.prepareFallback(sink.context)) {
+                directShowing.store(false);
+                if (presenter)
+                    presenter->release();
+                useEgl = true;
+            }
+        }
+        if (!useEgl) {
+            // pure, direct path unavailable and no fallback prepared: keep the last scanned frame and let this one go
             if (frame.fenceFd >= 0) close(frame.fenceFd);
             std::vector<uint32_t> released = dropped;
             released.push_back(frame.index);
@@ -186,45 +353,18 @@ void dispatchLoop() {
             continue;
         }
         waitFence(frame.fenceFd);
-        // the frame limiter, before the frame is shown: holding the completion alone does not
-        // slow a mailbox guest, which never waits for it (the X11 limiter's guest does)
-        {
-            int limit = fpsLimit.load();
-            if (limit > 0) {
-                int64_t period = 1000000000LL / limit;
-                int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch()).count();
-                int64_t showAt = std::max(now, std::min(swapchain->lastShownNs + period, now + 8 * period));
-                while (running.load()) {
-                    int64_t left = showAt - std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count();
-                    if (left <= 0) break;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(std::min<int64_t>(left / 1000000 + 1, 10)));
-                }
-                swapchain->lastShownNs = showAt;
-            }
-        }
         Image &image = swapchain->images[frame.index];
         int drawableId = DISPLAYX_DRAWABLE_BASE + ((frame.swapId << 8) | static_cast<int>(frame.index));
         // snapshot before requestRenderer() inside displayxTouchContent/SetContent so a fast
         // swap that finishes before wait_for() is still observed instead of stalling 500ms
         uint64_t seen = swapCounter.load();
         bool shown = false;
-        if (image.drawable)
-            shown = renderer->displayxTouchContent(swapchain->window, drawableId);
-        if (!shown) {
-            AHardwareBuffer_Desc desc{};
-            AHardwareBuffer_describe(image.ahb, &desc);
-            auto drawable = std::make_unique<Drawable>();
-            drawable->id = drawableId;
-            drawable->width = static_cast<int>(desc.width);
-            drawable->height = static_cast<int>(desc.height);
-            drawable->format = static_cast<int>(desc.format);
-            drawable->ahb = image.ahb;
-            drawable->isDirectContent = true;
-            drawable->swapRB = false;
-            if (renderer->displayxSetContent(swapchain->window, drawableId, drawable.get())) {
-                image.drawable = drawable.release();
+        if (image.hasContent && sink.touchContent)
+            shown = sink.touchContent(sink.context, swapchain->window, drawableId);
+        if (!shown && sink.setContent) {
+            if (sink.setContent(sink.context, swapchain->window, drawableId, image.ahb)) {
+                image.hasContent = true;
+                image.drawableId = drawableId;
                 shown = true;
             } else {
                 DX_LOGE("displayxSetContent failed for swapchain %u window %u image %u",
@@ -245,8 +385,13 @@ void dispatchLoop() {
                             static_cast<unsigned long long>(presentCounter.load()),
                             static_cast<unsigned long long>(seen));
             }
+            std::vector<uint32_t> released = dropped;
+            if (swapchain->previousPresented >= 0
+                    && swapchain->previousPresented != static_cast<int32_t>(frame.index))
+                released.push_back(static_cast<uint32_t>(swapchain->previousPresented));
             if (swapchain->lastPresented >= 0 && swapchain->lastPresented != static_cast<int32_t>(frame.index))
                 released.push_back(static_cast<uint32_t>(swapchain->lastPresented));
+            swapchain->previousPresented = -1;
             swapchain->lastPresented = static_cast<int32_t>(frame.index);
         } else {
             released.push_back(frame.index);
@@ -274,6 +419,7 @@ void handleClient(int fd) {
                 uint32_t imageCount;
                 memcpy(&imageCount, buf + 5, 4);
                 memcpy(&swapchain->window, buf + 9, 4);
+                memcpy(&swapchain->presentMode, buf + 13, 4);
                 memcpy(&swapchain->colorSpace, buf + 21, 4);
                 swapchain->ownerFd = fd;
                 bool ok = true;
@@ -283,9 +429,10 @@ void handleClient(int fd) {
                         ok = false;
                         break;
                     }
-                    swapchain->images.push_back(Image{buffer, nullptr});
+                    swapchain->images.push_back(Image{buffer, false, 0});
                 }
                 if (ok) {
+                    fallbackActive.store(false);
                     std::lock_guard<std::mutex> guard(lock);
                     auto previous = swapchains.find(swapchainKey(fd, id));
                     if (previous != swapchains.end()) releaseSwapchain(previous->second);
@@ -308,6 +455,15 @@ void handleClient(int fd) {
                 queued.fenceFd = fenceFd;
                 queued.clientFd = fd;
                 presentCounter.fetch_add(1);
+                {
+                    static std::atomic<int> presentLogs{0};
+                    int pn = presentLogs.fetch_add(1);
+                    if (pn < 12 || (pn % 120) == 0)
+                        DX_LOGI("PRESENT #%d swap=%u image=%u presentId=%llu fence=%d count=%llu",
+                                pn, (unsigned) queued.swapId, queued.index,
+                                (unsigned long long) queued.presentId, queued.fenceFd,
+                                (unsigned long long) presentCounter.load());
+                }
                 {
                     std::lock_guard<std::mutex> guard(lock);
                     presentQueue.push_back(queued);
@@ -342,6 +498,7 @@ void handleClient(int fd) {
                 memcpy(reply + 4, &id, 1);
                 sendPacket(fd, reply, sizeof(reply));
                 if (swapchain) releaseSwapchain(swapchain);
+                clearDirectIfNoSwapchains();
                 break;
             }
             case HDR_METADATA: {
@@ -373,6 +530,7 @@ void handleClient(int fd) {
             } else ++it;
         }
     }
+    clearDirectIfNoSwapchains();
     close(fd);
 }
 
@@ -390,14 +548,21 @@ void acceptLoop() {
 
 static std::mutex startLock;
 
-bool displayx_start(EGLRenderer *instance) {
+bool displayx_start(DirectPresenter *directPresenter, const DisplayXContentSink &contentSink) {
     std::lock_guard<std::mutex> guard(startLock);
     if (running.load()) return true;
-    if (!instance) return false;
+    if (!directPresenter && !contentSink.setContent) return false;
     signal(SIGPIPE, SIG_IGN);
-    renderer = instance;
+    presenter = directPresenter;
+    sink = contentSink;
+    fallbackActive.store(false);
+    directShowing.store(false);
     listenFd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
-    if (listenFd < 0) return false;
+    if (listenFd < 0) {
+        presenter = nullptr;
+        sink = {};
+        return false;
+    }
     struct sockaddr_un address{};
     address.sun_family = AF_UNIX;
     const char *name = "displayx";
@@ -409,7 +574,8 @@ bool displayx_start(EGLRenderer *instance) {
         DX_LOGE("could not bind the displayx socket, errno %d", errno);
         close(listenFd);
         listenFd = -1;
-        renderer = nullptr;
+        presenter = nullptr;
+        sink = {};
         return false;
     }
     running.store(true);
@@ -435,6 +601,8 @@ void displayx_stop() {
     for (int fd : clients) shutdown(fd, SHUT_RDWR);
     queueCv.notify_all();
     swappedCv.notify_all();
+    { std::lock_guard<std::mutex> p(paceMutex); }
+    paceCv.notify_all();
     if (acceptThread.joinable()) acceptThread.join();
     if (dispatchThread.joinable()) dispatchThread.join();
     {
@@ -452,12 +620,38 @@ void displayx_stop() {
         swapchains.clear();
         clientFds.clear();
     }
-    renderer = nullptr;
+    if (presenter)
+        presenter->clearDisplayX();
+    presenter = nullptr;
+    sink = {};
+    fallbackActive.store(false);
+    directShowing.store(false);
     DX_LOGI("stopped");
 }
 
 void displayx_setFpsLimit(int framesPerSecond) {
     fpsLimit.store(std::max(0, std::min(1000, framesPerSecond)));
+}
+
+void displayx_setScanoutAllowed(bool allowed) {
+    // Pure DisplayX no longer depends on the HUD switch: its frames always take the direct path when they can.
+    (void) allowed;
+}
+
+void displayx_setPureDisplayX(bool pure) {
+    pureDisplayX.store(pure);
+    fallbackActive.store(false);
+    directShowing.store(false);
+}
+
+bool displayx_isDirectShowing() {
+    return directShowing.load();
+}
+
+void displayx_setRecording(bool recording) {
+    recordingActive.store(recording);
+    if (recording)
+        directShowing.store(false);
 }
 
 void displayx_frameSwapped() {
@@ -467,4 +661,8 @@ void displayx_frameSwapped() {
         std::lock_guard<std::mutex> guard(lock);
     }
     swappedCv.notify_all();
+}
+
+void displayx_setHudFpsFromPresents(bool fromPresents) {
+    hudFpsFromPresents.store(fromPresents);
 }

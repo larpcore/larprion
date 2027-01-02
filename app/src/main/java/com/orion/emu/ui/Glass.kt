@@ -100,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -408,7 +409,9 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
     val density = LocalDensity.current
     // on a pane of glass (the in-game menu, the editor) it is as thin as the chips there
     BoxWithConstraints(modifier.height(38.dp).glass(CircleShape, if (LocalBare.current) SurfaceInk.copy(alpha = 0.10f) else CardBase).padding(3.dp)) {
-        val slot = if (options.size <= 3) maxWidth / options.size else maxOf(maxWidth / options.size, 102.dp)
+        // Four tabs (the library's shelves, for one) still fit side by side on a phone; squeezing them all into
+        // the capsule is better than hiding the last ones behind a scroll. Only five or more scroll.
+        val slot = if (options.size <= 4) maxWidth / options.size else maxOf(maxWidth / options.size, 102.dp)
         val total = slot * options.size
         val scrollable = total > maxWidth + 0.5.dp
         val at by animateDpAsState(slot * safe, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow), label = "pill")
@@ -427,7 +430,7 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
                         Box(
                             Modifier.width(slot).fillMaxHeight().clip(CircleShape)
                                 .pressable(role = Role.Tab) { onSelect(index) }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = if (options.size <= 4) 4.dp else 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -491,6 +494,8 @@ fun SettingRow(
     trailing: (@Composable () -> Unit)? = null,
     /** A component's logo, in the icon's place. */
     mark: Mark? = null,
+    /** A row that cannot be chosen in this mode: shown, but greyed out. */
+    enabled: Boolean = true,
     /** The environment variable(s) the setting really sets, under the explanation, so that the plain name can be found by its real one. */
     variable: String? = null,
     /** A small mark right after the name, such as "Official". */
@@ -504,7 +509,7 @@ fun SettingRow(
     val pad = LocalPadScope.current
     val open = onClick?.let { go -> { pad?.memory?.value = title; go() } }
     Row(
-        modifier.fillMaxWidth().then(if (open != null) Modifier.padReturn(title).pressable(scale = 0.985f, onClick = open) else Modifier)
+        modifier.fillMaxWidth().then(if (enabled) Modifier else Modifier.alpha(0.45f)).then(if (open != null) Modifier.padReturn(title).pressable(scale = 0.985f, onClick = open) else Modifier)
             .heightIn(min = if (tight) 42.dp else 50.dp).padding(horizontal = if (tight) 8.dp else 12.dp, vertical = if (tight) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -71,6 +71,8 @@ public class InputControlsView extends View {
     /** Mouse buttons a control or a controller holds down. */
     private final java.util.Set<Pointer.Button> pointerStates = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private boolean showTouchscreenControls = true;
+    /** Pure DisplayX: the controls still take touch input, but nothing of them is drawn over the game. */
+    private volatile boolean drawHidden;
     private volatile boolean performanceMode;
     private Handler timeoutHandler;
     private Runnable hideControlsRunnable;
@@ -133,13 +135,42 @@ public class InputControlsView extends View {
         return overlay != null && !editMode && overlay.isReady();
     }
 
+    /** Pure DisplayX: the controls keep working for touch input, but are neither drawn by this view nor sent to the overlay. */
+    public void setDrawHidden(boolean hidden) {
+        drawHidden = hidden;
+        if (hidden) {
+            if (overlay != null) overlay.setShown(false);
+        } else {
+            updateOverlay();
+            super.invalidate();
+        }
+        if (hidden) prepareHiddenControls();
+    }
+
+    public boolean isDrawHidden() {
+        return drawHidden;
+    }
+
+    private void prepareHiddenControls() {
+        if (getWidth() <= 0 || getHeight() <= 0 || profile == null) return;
+        snappingSize = getWidth() / 100;
+        if (!profile.isElementsLoaded()) profile.loadElements(this);
+    }
+
     /** Shown by the overlay when this view is on screen, and by the view itself when it is being edited. */
     private void updateOverlay() {
-        if (overlay != null) overlay.setShown(getVisibility() == VISIBLE && !editMode);
+        if (overlay != null) overlay.setShown(!drawHidden && getVisibility() == VISIBLE && !editMode);
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (drawHidden) prepareHiddenControls();
     }
 
     @Override
     public void invalidate() {
+        if (drawHidden) return;
         overlayPlacesDirty = true;
         if (drawsInOverlay()) overlay.request(null);
         else super.invalidate();
@@ -148,7 +179,10 @@ public class InputControlsView extends View {
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
-        if (changedView == this) updateOverlay();
+        if (changedView == this) {
+            if (visibility == VISIBLE) prepareHiddenControls();
+            updateOverlay();
+        }
         // a finger still on a hidden control would hold it for ever: its release goes to a view that is gone
         if (visibility != VISIBLE) releaseTouches();
     }
@@ -292,6 +326,10 @@ public class InputControlsView extends View {
         snappingSize = width / 100;
         if (!readyToDraw) overlayPlacesDirty = true;
         readyToDraw = true;
+        if (drawHidden) {
+            prepareHiddenControls();
+            return;
+        }
         if (drawsInOverlay()) {
             overlay.request(null);
             return;
@@ -600,6 +638,7 @@ public class InputControlsView extends View {
         }
         else this.profile = null;
         overlayPlacesDirty = true;
+        if (drawHidden) prepareHiddenControls();
         // Announce the touch pad at once: games that enumerate controllers once at startup must find
         // the device already there, instead of only appearing after the first button or stick touch.
         if (profile != null && xServer != null && xServer.getWinHandler() != null) xServer.getWinHandler().sendGamepadState();

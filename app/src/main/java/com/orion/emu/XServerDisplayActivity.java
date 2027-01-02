@@ -587,6 +587,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         String dxwrapperConfig = container.getDXWrapperConfig();
         screenSize = container.getScreenSize();
         displayBackend = container.getExtra("displayBackend", "egl");
+        pureDisplayXSetting = container.getExtra("pureDisplayX", "0");
         lc_all = container.getLC_ALL();
 
         // Log the entire intent to verify the extras
@@ -604,6 +605,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             dxwrapperConfig = shortcut.getExtra("dxwrapperConfig", container.getDXWrapperConfig());
             screenSize = shortcut.getExtra("screenSize", container.getScreenSize());
             displayBackend = shortcut.getExtra("displayBackend", displayBackend);
+            pureDisplayXSetting = shortcut.getExtra("pureDisplayX", pureDisplayXSetting);
             lc_all = shortcut.getExtra("lc_all", container.getLC_ALL());
             midiSoundFont = shortcut.getExtra("midiSoundFont", container.getMIDISoundFont());
         }
@@ -1726,6 +1728,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
     @Override
     public void editControls() {
+        if (pureDisplayX) return; // controls are not drawn in Pure DisplayX, so there is no visible layout to edit
         ControlsProfile current = inputControlsView.getProfile();
         if (current == null || inputControlsView.isEditMode()) return;
         // over the running game, with the controls it is played with
@@ -1753,6 +1756,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
     @Override
     public void setZoom(float zoom) {
+        // Pure DisplayX scans the frame out as it is, so the zoom view stays at 1x there
+        if (pureDisplayX) zoom = 1f;
         xServerView.setMagnifierZoom(zoom);
         if (!restoringLook) keep("orionZoom", String.valueOf(zoom));
     }
@@ -1762,6 +1767,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private int fpsLimit = 0;
     private int fpsLimitChoice = 60;
     private String displayBackend = "egl"; // "egl" or "displayx"
+    private boolean pureDisplayX;
+    private String pureDisplayXSetting = "0"; // the stored switch, "1" for on
     private int upscaler = 3;
     private int nisSharpness = 25;
     private int fsrSharpness = 20;
@@ -1806,9 +1813,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 }
             } catch (RuntimeException ignored) {}
         }
+        // Pure DisplayX: the HUD FPS meter, frame generation and upscalers stay off, so frames can scan out directly
+        pureDisplayX = "displayx".equals(displayBackend) && "1".equals(pureDisplayXSetting);
+        if (inputControlsView != null) inputControlsView.setDrawHidden(pureDisplayX);
+        if (pureDisplayX) {
+            frameGen = new com.orion.emu.ingame.FrameGenSettings(false, frameGen.getMode(), frameGen.getMultiplier(), frameGen.getTarget(), frameGen.getQuality(), frameGen.getCost(), frameGen.getForce());
+        }
         showColor();
         showUpscaler();
         xServerView.nativeSetDisplayX("displayx".equals(displayBackend));
+        xServerView.nativeSetDisplayXScanout(pureDisplayX);
+        xServerView.nativeSetPureDisplayX(pureDisplayX);
+        String presentMode = graphicsDriverConfig.get("presentMode");
+        if (presentMode == null || presentMode.isEmpty()) presentMode = "mailbox";
+        xServerView.nativeSetPresentMode(presentMode);
         nativeRegisterDisplayXFrameCallback();
         xServer.setFpsLimit(fpsLimit);
         xServerView.nativeSetDisplayXFpsLimit(fpsLimit);
@@ -1834,11 +1852,26 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     private void showColor() {
-        xServerView.nativeSetColorGrade(ColorPresets.INSTANCE.values(colorPreset, colorStrength));
+        // Pure DisplayX shows the guest's buffers as they are, so colour grading stays off there
+        xServerView.nativeSetColorGrade(pureDisplayX ? null : ColorPresets.INSTANCE.values(colorPreset, colorStrength));
     }
 
     private void showUpscaler() {
-        xServerView.nativeSetUpscaler(upscaler, nisSharpness / 100f, fsrSharpness / 100f, gsrSharpness / 100f, autoSharpen, upscaleQuality);
+        xServerView.nativeSetUpscaler(pureDisplayX ? 3 : upscaler, nisSharpness / 100f, fsrSharpness / 100f, gsrSharpness / 100f, autoSharpen, upscaleQuality);
+    }
+
+    @Override
+    public boolean getPureDisplayX() {
+        return pureDisplayX;
+    }
+
+    @Override
+    public void setHudFpsShown(boolean shown) {
+        // Pure DisplayX scans frames out whatever the HUD shows; below it the FPS meter keeps them drawn, since only the
+        // drawn path counts them.
+        xServerView.nativeSetDisplayXScanout("displayx".equals(displayBackend) && (pureDisplayX || !shown));
+        // The HUD's frame counter sees the renderer's swaps; in Pure DisplayX the scanned presents are counted instead
+        xServerView.nativeSetHudFpsFromDisplayX(pureDisplayX);
     }
 
     private void keepLook() {
@@ -2011,7 +2044,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
     @Override
     public void setFrameGen(com.orion.emu.ingame.FrameGenSettings settings) {
-        frameGen = settings;
+        frameGen = pureDisplayX && settings.getEnabled()
+                ? new com.orion.emu.ingame.FrameGenSettings(false, settings.getMode(), settings.getMultiplier(), settings.getTarget(), settings.getQuality(), settings.getCost(), settings.getForce())
+                : settings;
         showFrameGen();
         keepLook();
         String fgLabel = settings == null || !settings.getEnabled()
@@ -2352,7 +2387,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             // swapchain whose buffer a Mali EGL import can hand back with red and blue swapped
             envVars.put("DISPLAYX_SURFACE_FORMAT", "rgba8");
             String presentMode = graphicsDriverConfig.get("presentMode");
-            if (presentMode != null && presentMode.contains("fifo")) envVars.put("DISPLAYX_PRESENT_MODE", "fifo");
+            if (presentMode != null && presentMode.contains("immediate")) envVars.put("DISPLAYX_PRESENT_MODE", "immediate");
+            else if (presentMode != null && presentMode.contains("relaxed")) envVars.put("DISPLAYX_PRESENT_MODE", "relaxed");
+            else if (presentMode != null && presentMode.contains("fifo")) envVars.put("DISPLAYX_PRESENT_MODE", "fifo");
             else if (presentMode != null && presentMode.contains("mailbox")) envVars.put("DISPLAYX_PRESENT_MODE", "mailbox");
             else envVars.remove("DISPLAYX_PRESENT_MODE");
         }
@@ -2653,8 +2690,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     private void setupUI() {
+        pureDisplayX = "displayx".equals(displayBackend) && "1".equals(pureDisplayXSetting);
         FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
-        xServerView = new XServerView(this, xServer);
+        xServerView = new XServerView(this, xServer, pureDisplayX);
         xServerView.setCursorVisible(false);
         // how much enlarging gains depends on the display's shape, which a turn of the phone changes
         xServerView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -2695,8 +2733,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         inputControlsView.setTouchpadView(touchpadView);
         inputControlsView.setXServer(xServer);
         inputControlsView.setVisibility(View.GONE);
+        // Pure DisplayX scans the game's buffer straight out, so the renderer never draws: the controls stay touchable,
+        // but this view draws nothing and no overlay is sent to the renderer.
+        inputControlsView.setDrawHidden(pureDisplayX);
         // the controls are shown by the renderer, over the game, in the pass that draws it: as a layer of the window they cost the game GPU time
-        inputControlsView.setOverlay(new ControlsOverlay(inputControlsView, xServerView));
+        if (!pureDisplayX) inputControlsView.setOverlay(new ControlsOverlay(inputControlsView, xServerView));
         rootView.addView(inputControlsView);
 
 
@@ -2918,7 +2959,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (presentMode.contains("immediate")) {
             envVars.put("WRAPPER_MAX_IMAGE_COUNT", "1");
         }
-        envVars.put("MESA_VK_WSI_PRESENT_MODE", presentMode);
+        // the setting's "relaxed" is Mesa's fifo_relaxed
+        envVars.put("MESA_VK_WSI_PRESENT_MODE", "relaxed".equals(presentMode) ? "fifo_relaxed" : presentMode);
 
         String resourceType = graphicsDriverConfig.get("resourceType");
         envVars.put("WRAPPER_RESOURCE_TYPE", resourceType);

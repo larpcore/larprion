@@ -11,30 +11,41 @@ import java.io.File
 class ProcessCpu {
 
     private val ticksPerSecond = Os.sysconf(OsConstants._SC_CLK_TCK)
-    private val cores = Os.sysconf(OsConstants._SC_NPROCESSORS_CONF)
-    private var pids = emptyList<Int>()
-    private var scannedAt = 0L
+    private val cores = Os.sysconf(OsConstants._SC_NPROCESSORS_ONLN).let { if (it > 0) it else Os.sysconf(OsConstants._SC_NPROCESSORS_CONF) }
+    private val uid = android.os.Process.myUid()
     private var before = emptyMap<Int, Long>()
     private var sampledAt = 0L
 
-    /** Percent of all cores since the previous call; null on the first one. */
+    /** Percent of all online cores since the previous call; null on the first one. */
     fun read(now: Long = System.nanoTime()): Int? {
         if (ticksPerSecond <= 0 || cores <= 0) return null
-        // new game processes appear now and then; listing /proc each time is not needed
-        if (pids.isEmpty() || now - scannedAt > 5_000_000_000L) {
-            pids = File("/proc").list()?.mapNotNull(String::toIntOrNull)?.filter { ticks(it) != null }.orEmpty()
-            scannedAt = now
-        }
         val current = HashMap<Int, Long>()
-        for (pid in pids) ticks(pid)?.let { current[pid] = it }
+        for (pid in ownPids()) ticks(pid)?.let { current[pid] = it }
         if (current.isEmpty()) return null
-        val used = current.entries.sumOf { (pid, value) -> before[pid]?.let { (value - it).coerceAtLeast(0) } ?: 0L }
+        val used = current.entries.sumOf { (pid, value) ->
+            val previous = before[pid]
+            // A new process starts with no ticks, so everything it has used was used during this interval.
+            if (previous == null) value else (value - previous).coerceAtLeast(0)
+        }
         val seconds = (now - sampledAt) / 1e9
         val first = sampledAt == 0L
         before = current
         sampledAt = now
         if (first || seconds <= 0) return null
         return Math.round(used * 100.0 / (seconds * ticksPerSecond * cores)).toInt().coerceIn(0, 100)
+    }
+
+    private fun ownPids(): List<Int> = File("/proc").list().orEmpty()
+        .mapNotNull(String::toIntOrNull)
+        .filter(::own)
+
+    private fun own(pid: Int): Boolean = try {
+        File("/proc/$pid/status").useLines { lines ->
+            lines.firstOrNull { it.startsWith("Uid:") }
+                ?.substringAfter("Uid:")?.trim()?.split(' ', '\t')?.firstOrNull()?.toIntOrNull() == uid
+        }
+    } catch (_: Exception) {
+        false
     }
 
     private fun ticks(pid: Int): Long? = try {
@@ -44,12 +55,14 @@ class ProcessCpu {
     }
 
     companion object {
-        /** utime plus stime of a /proc/pid/stat line; the process name may hold spaces and brackets. */
+        /** utime, stime and the waited-for children's times of a /proc/pid/stat line; the name may hold spaces and brackets. */
         fun parseTicks(line: String): Long? {
             val fields = line.substring(line.lastIndexOf(')') + 1).trim().split(' ')
             val user = fields.getOrNull(11)?.toLongOrNull() ?: return null
             val system = fields.getOrNull(12)?.toLongOrNull() ?: return null
-            return user + system
+            val childrenUser = fields.getOrNull(13)?.toLongOrNull() ?: 0L
+            val childrenSystem = fields.getOrNull(14)?.toLongOrNull() ?: 0L
+            return user + system + childrenUser + childrenSystem
         }
     }
 }

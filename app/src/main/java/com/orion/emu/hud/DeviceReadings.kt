@@ -16,7 +16,7 @@ class DeviceReadings(private val context: Context) {
     data class Reading(
         /** The share of all cores used by this app's processes, the game among them. */
         val cpuLoad: Int?,
-        /** The mean clock of all processor cores, in MHz, and their mean highest clock. */
+        /** The highest current clock of any processor core, in MHz, and the mean highest clock. */
         val cpuMhz: Int?,
         val cpuMaxMhz: Int?,
         /** GPU busy percent and clock: from Mali's hardware counters, or a sysfs node where the phone allows one. */
@@ -72,7 +72,7 @@ class DeviceReadings(private val context: Context) {
         val nodeMhz = if (counters?.mhz == null) sensors.gpuMhz() else null
         lastGpuMhz = counters?.mhz ?: nodeMhz ?: lastGpuMhz
         lastCpuLoad = processes.read() ?: lastCpuLoad
-        lastCpuMhz = mean((0 until cores).mapNotNull { number("/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq") }) ?: lastCpuMhz
+        lastCpuMhz = peak((0 until cores).mapNotNull { number("/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq") }) ?: lastCpuMhz
         lastCelsius = battery.celsius ?: lastCelsius
         lastCpuTemp = sensors.cpuCelsius() ?: lastCpuTemp
         lastGpuTemp = sensors.gpuCelsius() ?: lastGpuTemp
@@ -114,6 +114,8 @@ class DeviceReadings(private val context: Context) {
     }
 
     private fun mean(kilohertz: List<Long>): Int? = if (kilohertz.isEmpty()) null else (kilohertz.sum() / kilohertz.size / 1000).toInt()
+
+    private fun peak(kilohertz: List<Long>): Int? = kilohertz.maxOrNull()?.let { (it / 1000).toInt() }
 
     companion object {
         /** The highest clock of each processor core in MHz, in the order Linux numbers them; null where it is hidden. */

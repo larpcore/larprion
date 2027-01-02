@@ -57,6 +57,10 @@ public class XServerView extends SurfaceView implements SurfaceHolder.Callback, 
     private boolean cursorVisible = true;
     
     public XServerView(Context context, XServer xserver) {
+        this(context, xserver, false);
+    }
+
+    public XServerView(Context context, XServer xserver, boolean pureDisplayX) {
         super(context);
         this.xServer = xserver;
         this.context = context;
@@ -64,7 +68,7 @@ public class XServerView extends SurfaceView implements SurfaceHolder.Callback, 
         xServer.windowManager.addOnWindowModificationListener(this);
         xServer.pointer.addOnPointerMotionListener(this);
         xServer.cursorManager.addOnCursorModificationListener(this);
-        nativeInit(this.context, xServer);
+        nativeInit(this.context, xServer, pureDisplayX);
     }
     
     @Override
@@ -227,7 +231,7 @@ public class XServerView extends SurfaceView implements SurfaceHolder.Callback, 
     @FastNative
     public native void nativeDestroySurface();
     @FastNative
-    public native void nativeInit(Context context, XServer xserver);
+    public native void nativeInit(Context context, XServer xserver, boolean pureDisplayX);
     @FastNative
     public native void nativeChangeSurface(int width, int height);
     @FastNative
@@ -278,8 +282,22 @@ public class XServerView extends SurfaceView implements SurfaceHolder.Callback, 
     public native void nativeSetUpscaler(int upscaler, float nisSharpness, float fsrSharpness, float gsrSharpness, boolean autoSharpen, int upscaleQuality);
     /** DisplayX presents the game itself; the EGL renderer stands down while this is on. */
     public native void nativeSetDisplayX(boolean enabled);
+    /** Present mode of the renderer's surface: "mailbox", "fifo" (V-Sync), "immediate" or "relaxed". */
+    public native void nativeSetPresentMode(String mode);
     /** The frame limit, enforced by the DisplayX server on present completion. */
     public native void nativeSetDisplayXFpsLimit(int framesPerSecond);
+    /** Direct scanout of DisplayX frames (the guest buffer itself is queued); only while the HUD FPS meter is off. */
+    public native void nativeSetDisplayXScanout(boolean allowed);
+    /**
+     * Pure DisplayX: the guest's buffers are the picture itself. Upscalers and frame generation stay off, the HUD's frame
+     * rate reads the game's own frames, and frames that fill the screen alone are shown without being drawn.
+     */
+    public native void nativeSetPureDisplayX(boolean enabled);
+    /**
+     * Where the HUD's frame rate comes from: the presents themselves (Pure DisplayX, which the renderer does not draw)
+     * or the renderer's own swaps.
+     */
+    public native void nativeSetHudFpsFromDisplayX(boolean fromPresents);
 
     /** The screen's refresh rate in hertz now. */
     public native void nativeSetRefreshRate(float hertz);

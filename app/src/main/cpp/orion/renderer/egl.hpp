@@ -1,8 +1,11 @@
 #pragma once
 
 #include <android/native_window.h>
+#include <android/native_window_jni.h>
 #include <android/hardware_buffer.h>
+#include <android/hardware_buffer_jni.h>
 #include <android/log.h>
+#include <android/bitmap.h>
 
 #include <string>
 #include <algorithm>
@@ -89,7 +92,7 @@ class EGLRenderer {
         FsrRcasShader *gradedFsrRcasShader = nullptr;
         RcasShader *gradedRcasShader = nullptr;
         DrawableShader *drawShader = nullptr;           // the one of the two drawable programs this frame uses
-        bool gradeOn = false;
+        std::atomic_bool gradeOn{false};
         bool gradeNow = false;                          // this frame is drawn with the grade
         float gradeValues[20] = {};                     // see GRADE_GLSL: gradeA, gradeB, gradeTint, gradeShadow, gradeLight (4 + 4 + 3 + 3 + 3, one spare)
         void makeGradedShaders();
@@ -102,9 +105,9 @@ class EGLRenderer {
         std::vector<std::unique_ptr<struct RenderableWindow>> renderableWindows;
         std::thread renderingThread;
         ViewTransformation viewTransformation;
-        int surfaceWidth = 0;
-        int surfaceHeight = 0;
-        bool fullscreen = false;
+        std::atomic<int> surfaceWidth{0};
+        std::atomic<int> surfaceHeight{0};
+        std::atomic_bool fullscreen{false};
         bool viewportNeedsUpdate = true;
         float tmpXForm1[6] = {1, 0, 0, 1, 0, 0};
         float tmpXForm2[6] = {1, 0, 0, 1, 0, 0};
@@ -120,6 +123,10 @@ class EGLRenderer {
         void renderingThreadLoop();
         void renderDrawable(Drawable *drawable, int x, int y, bool isWindow);
         EGLBoolean drawFrame();
+        // Present mode of the Android surface (see setPresentMode): 0 mailbox, 1 fifo (V-Sync), 2 immediate, 3 relaxed.
+        // Applied on the render thread; relaxed also paces swaps to the screen's refresh rate.
+        EGLBoolean swapBuffers(bool timed);
+        void applyPresentMode();
         void renderWindows();
         void destroyEGLSurface();
         void destroyEGLContext();
@@ -254,10 +261,11 @@ class EGLRenderer {
         std::atomic<int> areaWidth{0};
         std::atomic<int> areaHeight{0};
         std::atomic_bool areaChanged{false};
-        bool screenOffsetYRelativeToCursor = false;
-        bool toggleFullscreen = false;
-        bool magnifierEnabled = true;
-        float magnifierZoom = 1.0f;
+        std::atomic_bool screenOffsetYRelativeToCursor{false};
+        std::atomic_bool toggleFullscreen{false};
+        std::atomic<int> requestedFullscreen{-1};       // 0 or 1 from the UI, applied on the render thread
+        std::atomic_bool magnifierEnabled{true};
+        std::atomic<float> magnifierZoom{1.0f};
         bool cursorVisible = true;
         WindowManager *windowManager;
         CursorManager *cursorManager;
@@ -295,6 +303,10 @@ class EGLRenderer {
         void createSurface(ANativeWindow *window);
         void changeSurface(int width, int height);
         void setTextureFilter(int textureFilter);
+        /** Present mode of the Android surface: 0 mailbox, 1 fifo (V-Sync), 2 immediate, 3 relaxed. Safe from any thread. */
+        void setPresentMode(int mode);
+        /** Fullscreen state requested from the UI; applied on the render thread (or kept for a later fallback). */
+        void setFullscreen(bool enabled);
         /** A colour preset as its nine numbers (see GRADE_GLSL), or none to show the picture as it is. Safe to call from any thread. */
         void setColorGrade(const float *values);
         // what drew the last frame's windows: the filter's AutoFilter::Kind in the low byte, the scale in hundredths above it
@@ -307,12 +319,17 @@ class EGLRenderer {
         std::atomic<float> gsrSharpness{1.0f};
         std::atomic<int> upscaleQuality{0}; // 0 fast, 1 balanced, 2 quality; NIS tap count / FSR RCAS pass
         std::atomic_bool autoSharpen{true};
-        std::atomic_bool displayX{false}; // frames arrive through the DisplayX server as window content
+        std::atomic<int> presentMode{1};   // 0 mailbox, 1 fifo (V-Sync), 2 immediate, 3 relaxed
+        int appliedPresentMode = -1;       // render thread: what the surface's swap interval was set for
+        std::chrono::steady_clock::time_point nextRefresh{};   // render thread: relaxed present deadline
         // DisplayX content (any thread): take [drawable] over as the window's shown content, show the one already
         // held under [drawableId] again, or drop it; the GL texture is freed on the render thread either way
         bool displayxSetContent(uint32_t windowId, int drawableId, Drawable *drawable);
         bool displayxTouchContent(uint32_t windowId, int drawableId);
         void displayxRemoveContent(uint32_t windowId, int drawableId);
+        // Pure DisplayX: the guest's buffers are the picture, so upscalers, frame generation and colour grade stay out of
+        // it. Off by default.
+        std::atomic_bool pureDisplayX{false};
 
         // frame generation: switched and set from the UI (any thread), counted on the render thread
         std::atomic_bool fgEnabled{false};

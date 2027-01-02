@@ -62,6 +62,15 @@ interface GameSession {
     /** Whether this game wants Orion's overlay shown; null when it has no wish of its own. */
     val overlayWish: Boolean?
 
+    /** The performance HUD's FPS display shown or not, live: DisplayX direct scanout is only used while it is off. */
+    fun setHudFpsShown(shown: Boolean) {}
+
+    /**
+     * Whether this game runs on Pure DisplayX: the guest's own buffers are shown as they are, so the upscaler and
+     * frame generation have nowhere to work and the HUD's frame rate, frame time and frame graph read the wrong thing.
+     */
+    val pureDisplayX: Boolean get() = false
+
     /** Steam friends, for a Steam game; null otherwise. */
     val friends: DockFriends?
 

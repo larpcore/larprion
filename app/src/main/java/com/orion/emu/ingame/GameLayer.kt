@@ -113,12 +113,14 @@ class GameLayer(private val activity: AppCompatActivity, private val view: Compo
     /** Applies the chosen look to the performance display; called once the session knows its container. */
     fun startHud() {
         settings = HudSettings.load(preferences, session.hadFpsCounter).wished(session.overlayWish, preferences).also { it.applyTo(hud) }
+        session.setHudFpsShown(settings?.style != PerformanceHud.Style.OFF)
     }
 
     private fun changeHud(next: HudSettings) {
         settings = next
         if (session.keepOverlayWish(next.style != PerformanceHud.Style.OFF)) next.keepLook(preferences) else next.save(preferences)
         next.applyTo(hud)
+        session.setHudFpsShown(next.style != PerformanceHud.Style.OFF)
     }
 
     /** The loading screen for a game, with its pictures from the library; a container started by itself has none. */

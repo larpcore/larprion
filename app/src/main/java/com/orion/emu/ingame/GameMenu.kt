@@ -192,7 +192,7 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
                 when (page) {
                     Page.MAIN -> MainPage(session, microphone, actions)
                     Page.CONTROLS -> ControlsPage(session, actions)
-                    Page.HUD -> HudPage(hud, actions)
+                    Page.HUD -> HudPage(hud, actions, session.pureDisplayX)
                     Page.SCREEN -> ScreenPage(session, actions)
                     Page.COLOUR -> ColourPage(session)
                     Page.FRAMES -> FramesPage(session)
@@ -391,10 +391,15 @@ private fun SwitchRow(title: String, icon: ImageVector, checked: Boolean, detail
 private fun ControlsPage(session: GameSession, actions: MenuActions) {
     var version by remember { mutableIntStateOf(0) }
     val controls = remember(version) { session.controls() }
+    val pure = session.pureDisplayX
     fun then(change: () -> Unit) {
         change()
         version++
     }
+    if (pure) Text(
+        "Pure DisplayX is on: touch controls still work, but they are not drawn over the game and the layout cannot be edited here.",
+        color = InkSoft, style = MaterialTheme.typography.bodySmall,
+    )
     SettingsGroup("Touch layout") {
         val mouseRow: @Composable () -> Unit = {
             SettingRow(
@@ -411,14 +416,16 @@ private fun ControlsPage(session: GameSession, actions: MenuActions) {
         }
         // without that layout the row still has a place
         if (controls.profiles.none { it.second == "Virtual Gamepad" }) mouseRow()
-        if (controls.profile != null) SettingRow("Edit this layout", onClick = {
-            actions.close()
-            session.editControls()
-        }, icon = Icons.Pencil)
+        if (controls.profile != null) SettingRow("Edit this layout", icon = Icons.Pencil, enabled = !pure, detail = if (pure) "Pure DisplayX does not draw the controls, so the layout cannot be edited here" else null, onClick = {
+            if (!pure) {
+                actions.close()
+                session.editControls()
+            }
+        })
     }
     SettingsGroup("Touch") {
         if (controls.profile != null) {
-            SwitchRow("Show buttons", Icons.Eye, controls.buttonsShown) { then { session.setButtonsShown(it) } }
+            SwitchRow("Show buttons", Icons.Eye, controls.buttonsShown, detail = if (pure) "Touch controls are not drawn in Pure DisplayX" else null) { then { session.setButtonsShown(it) } }
             SwitchRow(
                 "Performance mode", Icons.Gauge, controls.performanceMode,
                 detail = "Keeps controls visible without updating their visuals while pressed or moving. Touch input still works.",
@@ -455,7 +462,7 @@ private fun Label(text: String) {
 }
 
 @Composable
-private fun HudPage(hud: HudSettings, actions: MenuActions) {
+private fun HudPage(hud: HudSettings, actions: MenuActions, pure: Boolean = false) {
     val styles = PerformanceHud.Style.values()
     Segmented(styles.map { it.label }, styles.indexOf(hud.style), Modifier.fillMaxWidth()) { actions.hud(hud.copy(style = styles[it])) }
     if (hud.style == PerformanceHud.Style.OFF) return
@@ -472,7 +479,11 @@ private fun HudPage(hud: HudSettings, actions: MenuActions) {
     Label("Show")
     HudItem.values().toList().chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            pair.forEach { item -> Pick(item.label, item in hud.items, Modifier.weight(1f)) { actions.hud(hud.toggled(item)) } }
+            pair.forEach { item ->
+                // Pure DisplayX shows the game's own frames, so the upscaler and frame generation have nothing to say
+                if ((item == HudItem.UPSCALER || item == HudItem.FRAMEGEN) && pure) Pick(item.label, false, Modifier.weight(1f), enabled = false) {}
+                else Pick(item.label, item in hud.items, Modifier.weight(1f)) { actions.hud(hud.toggled(item)) }
+            }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
@@ -492,16 +503,16 @@ private fun LabelledSlider(title: String, value: String, at: Float, range: Close
 
 /** A thing that is on or off, as one half of a line. */
 @Composable
-private fun Pick(label: String, on: Boolean, modifier: Modifier, toggle: () -> Unit) {
+private fun Pick(label: String, on: Boolean, modifier: Modifier, enabled: Boolean = true, toggle: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        modifier.pressable(scale = 0.96f, role = Role.Checkbox, onClick = toggle).clip(shape)
-            .background(if (on) Amber.copy(alpha = 0.25f) else Color(0x40000000)).border(1.dp, if (on) Amber.copy(alpha = 0.45f) else Color(0x26FFFFFF), shape)
+        modifier.then(if (enabled) Modifier.pressable(scale = 0.96f, role = Role.Checkbox, onClick = toggle) else Modifier).clip(shape)
+            .background(if (on && enabled) Amber.copy(alpha = 0.25f) else Color(0x40000000)).border(1.dp, if (on && enabled) Amber.copy(alpha = 0.45f) else Color(0x26FFFFFF), shape)
             .height(34.dp).padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), color = if (on) Ink else InkSoft, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (on) Icon(Icons.Check, "Shown", Modifier.size(15.dp), tint = Amber)
+        Text(label, Modifier.weight(1f), color = if (!enabled) InkFaint else if (on) Ink else InkSoft, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (on && enabled) Icon(Icons.Check, "Shown", Modifier.size(15.dp), tint = Amber)
     }
 }
 
@@ -530,15 +541,29 @@ private fun ScreenPage(session: GameSession, actions: MenuActions) {
         actions.open(page)
     }
     val preset = ColorPresets.all.firstOrNull { it.id == session.colorPreset }
+    // Pure DisplayX shows the guest's buffers as they are: nothing of Orion's can be worked into them
+    val pure = session.pureDisplayX
     SettingsGroup(null) {
-        SettingRow("Colour", Modifier.padReturn(Page.COLOUR.name), icon = Icons.Palette, value = preset?.let { "${it.label} ${session.colorStrength} %" } ?: "Off", onClick = { open(Page.COLOUR) })
+        if (pure) SettingRow(
+            "Colour", icon = Icons.Palette, value = "Off", enabled = false,
+            detail = "Pure DisplayX shows the game's own frames as they are, so colour grading stays off",
+        ) else SettingRow("Colour", Modifier.padReturn(Page.COLOUR.name), icon = Icons.Palette, value = preset?.let { "${it.label} ${session.colorStrength} %" } ?: "Off", onClick = { open(Page.COLOUR) })
         SettingRow("Frame rate", Modifier.padReturn(Page.FRAMES.name), icon = Icons.Timer, value = if (session.fpsLimit > 0) "${session.fpsLimit} FPS" else "No limit", onClick = { open(Page.FRAMES) })
-        SettingRow("Upscaler", Modifier.padReturn(Page.UPSCALER.name), icon = Icons.Pixels, value = when (session.upscaler) { 1 -> "NVIDIA NIS"; 2 -> "AMD FSR 1"; 3 -> "Off"; 4 -> "Auto"; else -> "GSR 1" }, onClick = { open(Page.UPSCALER) })
+        if (pure) SettingRow(
+            "Upscaler", icon = Icons.Pixels, value = "Off", enabled = false,
+            detail = "Pure DisplayX shows the game's own frames as they are, so there is nothing to upscale",
+        ) else SettingRow("Upscaler", Modifier.padReturn(Page.UPSCALER.name), icon = Icons.Pixels, value = when (session.upscaler) { 1 -> "NVIDIA NIS"; 2 -> "AMD FSR 1"; 3 -> "Off"; 4 -> "Auto"; else -> "GSR 1" }, onClick = { open(Page.UPSCALER) })
         SettingRow("Power", Modifier.padReturn(Page.POWER.name), icon = Icons.Sun, value = session.power.state().let { st -> if (st.goalMinutes > 0) "Play for ${duration(st.goalMinutes)}" else PowerPlan.NAMES.getOrNull(st.preset) }, onClick = { open(Page.POWER) })
-        SettingRow("Orion FG", Modifier.padReturn(Page.FRAMEGEN.name), icon = Icons.Bolt, value = session.frameGen.let { if (it.enabled) "On" else "Off" }, onClick = { open(Page.FRAMEGEN) })
+        if (pure) SettingRow(
+            "Orion FG", icon = Icons.Bolt, value = "Off", enabled = false,
+            detail = "Generated frames would have to be drawn again, which Pure DisplayX leaves out",
+        ) else SettingRow("Orion FG", Modifier.padReturn(Page.FRAMEGEN.name), icon = Icons.Bolt, value = session.frameGen.let { if (it.enabled) "On" else "Off" }, onClick = { open(Page.FRAMEGEN) })
     }
     Label("Magnifier")
-    Segmented(ZOOMS.map { it.first }, nearest(ZOOMS, zoom), Modifier.fillMaxWidth()) {
+    if (pure) {
+        SettingRow("Zoom", icon = Icons.Stretch, value = "1×", enabled = false,
+            detail = "Pure DisplayX scans the game's frame out as it is, so the zoom view stays off")
+    } else Segmented(ZOOMS.map { it.first }, nearest(ZOOMS, zoom), Modifier.fillMaxWidth()) {
         zoom = ZOOMS[it].second
         session.zoom = zoom
     }
@@ -546,6 +571,10 @@ private fun ScreenPage(session: GameSession, actions: MenuActions) {
 
 @Composable
 private fun ColourPage(session: GameSession) {
+    if (session.pureDisplayX) {
+        Text("Pure DisplayX is on: the game's own frames are shown as they are, so colour grading stays off. Turn Pure DisplayX off in the game's settings to choose a preset.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+        return
+    }
     var preset by remember { mutableStateOf(session.colorPreset) }
     var strength by remember { mutableStateOf(session.colorStrength) }
     val choices = listOf("off" to "Off") + ColorPresets.all.map { it.id to it.label }
@@ -581,6 +610,10 @@ private fun UpscalerPage(session: GameSession) {
     fun setQuality(value: Int) {
         quality = value
         session.showUpscalerQuality(value)
+    }
+    if (session.pureDisplayX) {
+        Text("Pure DisplayX is on: the game's own frames are shown as they are, so the upscaler stays off. Turn Pure DisplayX off in the game's settings to choose one.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+        return
     }
     SettingsGroup(null) {
         Label("When the game is shown larger than it renders")
@@ -672,6 +705,10 @@ private fun FrameGenPage(session: GameSession) {
             delay(500)
         }
     }
+    if (session.pureDisplayX) {
+        Text("Pure DisplayX is on: the game's own frames are shown as they are, so frame generation stays off. Turn Pure DisplayX off in the game's settings to use it.", color = InkSoft, style = MaterialTheme.typography.bodySmall)
+        return
+    }
     SettingsGroup(null) {
         SwitchRow("Orion FG", Icons.Bolt, fg.enabled, detail = "Frame generation: makes frames between the game's own, on the GPU") { change(fg.copy(enabled = it)) }
     }
@@ -737,7 +774,7 @@ private fun FramesPage(session: GameSession) {
         limit = session.fpsLimit
     }
     SettingsGroup(null) {
-        SwitchRow("Limit the frame rate", Icons.Timer, limit > 0, detail = "Holds back every game that draws through the X server, whatever it uses to draw") { on ->
+        SwitchRow("Limit the frame rate", Icons.Timer, limit > 0, detail = if (session.pureDisplayX) "Holds the DisplayX server's own presents back, so it still applies in Pure DisplayX" else "Holds back every game that draws through the X server, whatever it uses to draw") { on ->
             limit = if (on) choice else 0
             session.fpsLimit = limit
         }

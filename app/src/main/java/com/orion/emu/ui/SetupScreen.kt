@@ -101,6 +101,7 @@ private object O {
     val name = Option("name")
     val screen = Option("screenSize", fallback = Container.DEFAULT_SCREEN_SIZE)
     val displayBackend = Option("displayBackend", fallback = "egl")
+    val pureDisplayX = Option("pureDisplayX", fallback = "0")
     val stretch = Option("fullscreenStretched", fallback = "0")
     val filter = Option("eglConfig", "textureFilter", "linear")
     val surface = Option("eglConfig", "surfaceFormat", "bgra8")
@@ -472,6 +473,27 @@ private fun SetupEditor.GeneralSection(model: LibraryViewModel, host: Host) {
     }
 }
 
+/** The plain warning shown while Pure DisplayX is on: it skips Orion's renderer entirely. */
+@Composable
+private fun PureDisplayXWarning() {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(10.dp)).background(Amber.copy(alpha = 0.12f)).padding(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(Icons.Block, null, Modifier.size(18.dp), tint = Amber)
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text("Warning", color = Amber, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Pure DisplayX sends the game's frames straight to the screen, bypassing Orion's renderer. Upscaling, frame generation and colour grading are unavailable, and touch controls are not drawn (they still respond to touch). It needs Android 10 or newer; on Android 9 or older the game falls back to Orion's renderer so it still shows. The HUD FPS meter and in-game menu still work.",
+                color = InkSoft, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
 @Composable
 private fun SetupEditor.DisplaySection(model: LibraryViewModel) {
     val context = LocalContext.current
@@ -525,6 +547,14 @@ private fun SetupEditor.DisplaySection(model: LibraryViewModel) {
             detail = "DisplayX frames go through Orion's renderer, so upscalers, grading and the HUD keep working",
             icon = Icons.Monitor,
         )
+        if (this@DisplaySection[O.displayBackend] == "displayx") {
+            Switch(
+                "Pure DisplayX", O.pureDisplayX,
+                "Shows the game's own frames as they are: the upscaler and frame generation stay off, and nothing of Orion's is drawn into them. The HUD's FPS meter still works; only its upscaler and Orion FG readings have nothing to show",
+                icon = Icons.Bolt,
+            )
+            if (this@DisplaySection[O.pureDisplayX] == "1") PureDisplayXWarning()
+        }
         Switch("Stretch to the screen", O.stretch, "Fills the screen even when the shapes differ", icon = Icons.Stretch)
         Pick("Scaling", O.filter, values("linear" to "Smooth", "nearest" to "Sharp pixels"), icon = Icons.Pixels)
     }

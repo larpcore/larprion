@@ -20,6 +20,9 @@ void cpuMapUnregister(AHardwareBuffer *buffer);
 int cpuLock(AHardwareBuffer *buffer, uint64_t usage, void **address);
 void cpuUnlock(AHardwareBuffer *buffer);
 void cpuFlush(AHardwareBuffer *buffer);
+// Unlocks a registered CPU-written buffer and returns the sync fence from AHardwareBuffer_unlock(), or -1 when no
+// flush was needed. Ownership of a non-negative fence is passed to the caller.
+int cpuFlushFence(AHardwareBuffer *buffer);
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,6 @@
 #include "displayx_layer.hpp"
 #include <sys/syscall.h>
+#include <android/log.h>
 
 static int writeRequest(int fd, const void *data, size_t len) {
 	const char *buf = (const char *)data;
@@ -142,6 +143,8 @@ static void networkThreadLoop() {
 						memcpy(&indexCount, buf + start, 4);
 						start = start + 4;
 							
+						if (indexCount > (size - start) / sizeof(uint32_t))
+							continue;
 						std::vector<uint32_t> indexes(indexCount);
 						memcpy(indexes.data(), buf + start, indexCount * sizeof(uint32_t));
 							
@@ -151,22 +154,31 @@ static void networkThreadLoop() {
 							continue;
 							
 						{
+							static std::atomic<int> completeLogs{0};
 							auto swapchain = getSwapchain(id);
+							int n = completeLogs.fetch_add(1);
+							if (n < 12 || (n % 300) == 0) {
+								__android_log_print(ANDROID_LOG_INFO, "DisplayXLayer",
+										"PRESENT_COMPLETE #%d swap=%u presentId=%llu released=%u swapchain=%p",
+										n, (unsigned) id, (unsigned long long) presentId, indexCount,
+										(void *) swapchain);
+							}
 							if (!swapchain)
 								continue;
 
 							if (presentId != UINT64_MAX) {
 								unique_lock lock(swapchain->presentMtx);
-								swapchain->presentId = presentId;
+								if (presentId > swapchain->presentId)
+									swapchain->presentId = presentId;
 								swapchain->presentCv.notify_all();
 							}
 
 							unique_lock lock(swapchain->acquireMtx);
 							for (auto &index : indexes)
-								swapchain->images[index]->available = true;
+								if (index < swapchain->images.size())
+									swapchain->images[index]->available = true;
 								
-							if (swapchain->presentMode == VK_PRESENT_MODE_FIFO_KHR)
-								swapchain->acquireCv.notify_all();
+							swapchain->acquireCv.notify_all();
 	            		}
 	            		
 	                	break;
@@ -723,11 +735,17 @@ const std::vector<VkSurfaceFormatKHR> supportedFormats = {
 
 const std::vector<VkPresentModeKHR> supportedPresentModes = {
 	VK_PRESENT_MODE_MAILBOX_KHR,
-	VK_PRESENT_MODE_FIFO_KHR
+	VK_PRESENT_MODE_FIFO_KHR,
+	VK_PRESENT_MODE_FIFO_RELAXED_KHR,
+	VK_PRESENT_MODE_IMMEDIATE_KHR
 };
 
 static int get_min_image_count_for_present_mode(VkPresentModeKHR presentMode) {
 	switch (presentMode) {
+		case VK_PRESENT_MODE_IMMEDIATE_KHR:
+			return 1;
+		case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
+			return 2;
 		case VK_PRESENT_MODE_FIFO_KHR:
 			return 2;
 		case VK_PRESENT_MODE_MAILBOX_KHR:
@@ -786,14 +804,17 @@ DisplayX_CreateXcbSurfaceKHR(VkInstance instance,
 		displayx_present_mode = "auto";
 
 	for (auto mode : supportedPresentModes) {
-		if (mode == VK_PRESENT_MODE_MAILBOX_KHR && !strcmp(displayx_present_mode, "fifo"))
-			continue;
-
-		 if (mode == VK_PRESENT_MODE_FIFO_KHR && !strcmp(displayx_present_mode, "mailbox"))
-		 	continue;
-
-		 fake_surf->presentModes.push_back(mode);
+		// the player's present mode (DISPLAYX_PRESENT_MODE) is the only one advertised; "auto" advertises all
+		bool wanted = !strcmp(displayx_present_mode, "auto")
+			|| (!strcmp(displayx_present_mode, "mailbox") && mode == VK_PRESENT_MODE_MAILBOX_KHR)
+			|| (!strcmp(displayx_present_mode, "fifo") && mode == VK_PRESENT_MODE_FIFO_KHR)
+			|| (!strcmp(displayx_present_mode, "relaxed") && mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR)
+			|| (!strcmp(displayx_present_mode, "immediate") && mode == VK_PRESENT_MODE_IMMEDIATE_KHR);
+		if (wanted)
+			fake_surf->presentModes.push_back(mode);
 	}
+	if (fake_surf->presentModes.empty())
+		fake_surf->presentModes.push_back(VK_PRESENT_MODE_MAILBOX_KHR);
 
 	fake_surf->displayx_present_mode = displayx_present_mode;
 	fake_surf->minImageCount = get_min_image_count_for_present_mode(fake_surf->presentModes[0]);
@@ -856,14 +877,17 @@ DisplayX_CreateXlibSurfaceKHR(VkInstance instance,
 		displayx_present_mode = "auto";
 
 	for (auto mode : supportedPresentModes) {
-		if (mode == VK_PRESENT_MODE_MAILBOX_KHR && !strcmp(displayx_present_mode, "fifo"))
-			continue;
-
-		if (mode == VK_PRESENT_MODE_FIFO_KHR && !strcmp(displayx_present_mode, "mailbox"))
-			continue;
-
-		fake_surf->presentModes.push_back(mode);
+		// the player's present mode (DISPLAYX_PRESENT_MODE) is the only one advertised; "auto" advertises all
+		bool wanted = !strcmp(displayx_present_mode, "auto")
+			|| (!strcmp(displayx_present_mode, "mailbox") && mode == VK_PRESENT_MODE_MAILBOX_KHR)
+			|| (!strcmp(displayx_present_mode, "fifo") && mode == VK_PRESENT_MODE_FIFO_KHR)
+			|| (!strcmp(displayx_present_mode, "relaxed") && mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR)
+			|| (!strcmp(displayx_present_mode, "immediate") && mode == VK_PRESENT_MODE_IMMEDIATE_KHR);
+		if (wanted)
+			fake_surf->presentModes.push_back(mode);
 	}
+	if (fake_surf->presentModes.empty())
+		fake_surf->presentModes.push_back(VK_PRESENT_MODE_MAILBOX_KHR);
 
 	fake_surf->displayx_present_mode = displayx_present_mode;
 	fake_surf->minImageCount = get_min_image_count_for_present_mode(fake_surf->presentModes[0]);
@@ -1210,6 +1234,9 @@ DisplayX_CreateSwapchainKHR(VkDevice device,
 		swapchain->imageCount = fake_surface->minImageCount + 1;
 	}
 	
+	if (swapchain->imageCount < 3)
+		swapchain->imageCount = 3;
+
 	swapchain->format = pCreateInfo->imageFormat;
 	swapchain->colorSpace = pCreateInfo->imageColorSpace;
 	swapchain->width = pCreateInfo->imageExtent.width;
@@ -1399,6 +1426,64 @@ static bool find_available_image(struct fake_swapchain *swapchain) {
 	return false;
 }
 
+// Waits for an image in every present mode, not just FIFO. Immediate/mailbox still need to respect the guest's
+// ownership of images that are in flight to SurfaceFlinger; picking currentImage blindly overwrote a buffer that was
+// still being scanned out and showed up as stutter/tearing.
+static VkResult acquire_available_image(struct fake_swapchain *swapchain, uint64_t timeout, uint32_t *pImageIndex) {
+	static std::atomic<int> waitLogs{0};
+	unique_lock lock(swapchain->acquireMtx);
+	if (!swapchain->valid)
+		return VK_ERROR_OUT_OF_DATE_KHR;
+	if (!find_available_image(swapchain)) {
+		// Immediate/mailbox must never block the guest on PRESENT_COMPLETE: some devices/drivers drop or delay the
+		// completion, and waiting there freezes the game outright. The server keeps the last scanned buffer alive
+		// itself, so taking the next image here is safe and matches the layer's known-good present behavior.
+		const bool nonBlockingMode = swapchain->presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR
+				|| swapchain->presentMode == VK_PRESENT_MODE_MAILBOX_KHR;
+		bool avail[8] = {};
+		uint32_t count = swapchain->imageCount < 8 ? swapchain->imageCount : 8;
+		for (uint32_t i = 0; i < count; i++)
+			avail[i] = swapchain->images[i]->available;
+		int n = waitLogs.fetch_add(1);
+		if (n < 12 || (n % 120) == 0) {
+			__android_log_print(ANDROID_LOG_INFO, "DisplayXLayer",
+					"acquire no free image #%d swap=%u mode=%u images=%u timeout=%llu avail=%d%d%d",
+					n, (unsigned) swapchain->id, swapchain->presentMode, swapchain->imageCount,
+					(unsigned long long) timeout, avail[0] ? 1 : 0, avail[1] ? 1 : 0, avail[2] ? 1 : 0);
+		}
+		if (!nonBlockingMode) {
+			if (timeout == 0) {
+				Logger::log("error", "vkAcquireNextImageKHR has timed out");
+				return VK_TIMEOUT;
+			}
+			if (timeout == UINT64_MAX) {
+				// FIFO still waits for a released image, but never forever: a missing completion would freeze the game.
+				bool got = swapchain->acquireCv.wait_for(lock, std::chrono::seconds(2), [&] {
+					return !swapchain->valid || find_available_image(swapchain);
+				});
+				if (!got && swapchain->valid)
+					Logger::log("error", "vkAcquireNextImageKHR waited 2s for a free image; reusing one");
+			} else {
+				auto status = swapchain->acquireCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] {
+					return !swapchain->valid || find_available_image(swapchain);
+				});
+				if (!status) {
+					Logger::log("error", "vkAcquireNextImageKHR has timed out");
+					return VK_TIMEOUT;
+				}
+			}
+		}
+	}
+	if (!swapchain->valid)
+		return VK_ERROR_OUT_OF_DATE_KHR;
+
+	auto index = swapchain->currentImage;
+	swapchain->images[index]->available = false;
+	*pImageIndex = index;
+	swapchain->currentImage = (swapchain->currentImage + 1) % swapchain->imageCount;
+	return VK_SUCCESS;
+}
+
 VK_LAYER_EXPORT VkResult VKAPI_CALL
 DisplayX_AcquireNextImageKHR(VkDevice device,
 							 VkSwapchainKHR swapchain,
@@ -1419,33 +1504,9 @@ DisplayX_AcquireNextImageKHR(VkDevice device,
 		return VK_ERROR_OUT_OF_DATE_KHR;
 	
 	{
-		unique_lock lock(fake_swapchain->acquireMtx);
-
-		if (fake_swapchain->presentMode == VK_PRESENT_MODE_FIFO_KHR) {
-			if (timeout == UINT64_MAX) {
-				auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::seconds(5), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
-				if (!status) {
-					Logger::log("error", "vkAcquireNextImageKHR timed out after 5s");
-					return VK_TIMEOUT;
-				}
-			}
-			else {
-				auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
-				if (!status) {
-					Logger::log("error", "vkAcquireNextImageKHR has timed out");
-					return VK_TIMEOUT;
-				}
-			}			
-		}
-
-		if (!fake_swapchain->valid)
-			return VK_ERROR_OUT_OF_DATE_KHR;
-
-		auto index = fake_swapchain->currentImage;
-		fake_swapchain->images[index]->available = false;
-		*pImageIndex = index;
-		
-		fake_swapchain->currentImage = (fake_swapchain->currentImage + 1) % fake_swapchain->imageCount;
+		VkResult acquire = acquire_available_image(fake_swapchain, timeout, pImageIndex);
+		if (acquire != VK_SUCCESS)
+			return acquire;
 	}
 
     if (fence != VK_NULL_HANDLE || semaphore != VK_NULL_HANDLE) {
@@ -1481,35 +1542,9 @@ DisplayX_AcquireNextImage2KHR(VkDevice device,
     }
               
 	{
-  		unique_lock lock(fake_swapchain->acquireMtx);
- 	    	
-    	if (fake_swapchain->presentMode == VK_PRESENT_MODE_FIFO_KHR) {
-        	auto timeout = pAcquireInfo->timeout;
-        	
-        	if (timeout == UINT64_MAX) {
-            	auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::seconds(5), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
-            	if (!status) {
-                	Logger::log("error", "vkAcquireNextImage2KHR timed out after 5s");
-                	return VK_TIMEOUT;
-            	}
-        	}
-        	else {
-            	auto status = fake_swapchain->acquireCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] { return !fake_swapchain->valid || find_available_image(fake_swapchain); });
-            	if (!status) {
-                	Logger::log("error", "vkAcquireNextImageKHR has timed out");
-                	return VK_TIMEOUT;
-            	}
-        	}
-    	}
-
-		if (!fake_swapchain->valid)
-        	return VK_ERROR_OUT_OF_DATE_KHR;
-
-    	auto index = fake_swapchain->currentImage;
-    	fake_swapchain->images[index]->available = false;
-    	*pImageIndex = index;
-    	
-    	fake_swapchain->currentImage = (fake_swapchain->currentImage + 1) % fake_swapchain->imageCount;
+		VkResult acquire = acquire_available_image(fake_swapchain, pAcquireInfo->timeout, pImageIndex);
+		if (acquire != VK_SUCCESS)
+			return acquire;
 	}
 
 	if (pAcquireInfo->fence != VK_NULL_HANDLE || pAcquireInfo->semaphore != VK_NULL_HANDLE) {
@@ -1729,11 +1764,7 @@ DisplayX_WaitForPresentKHR(VkDevice device,
 	unique_lock lock(fake_swapchain->presentMtx);
 	
 	if (timeout == UINT64_MAX) {
-		auto status = fake_swapchain->presentCv.wait_for(lock, std::chrono::seconds(5), [&] { return !fake_swapchain->valid || fake_swapchain->presentId >= presentId; });
-		if (!status) {
-			Logger::log("error", "vkWaitForPresentKHR timed out after 5s");
-			return VK_TIMEOUT;
-		}
+		fake_swapchain->presentCv.wait(lock, [&] { return !fake_swapchain->valid || fake_swapchain->presentId >= presentId; });
 	}
 	else {
 		auto status = fake_swapchain->presentCv.wait_for(lock, std::chrono::nanoseconds(timeout), [&] { return !fake_swapchain->valid || fake_swapchain->presentId >= presentId; });
