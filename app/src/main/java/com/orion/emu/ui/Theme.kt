@@ -966,8 +966,7 @@ private fun Material3RolePreview(modifier: Modifier = Modifier) {
 }
 
 /** Wrapping Material 3 choice chips for lists too long for a single segmented row. */
-@OptIn(ExperimentalLayoutApi::class)
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current

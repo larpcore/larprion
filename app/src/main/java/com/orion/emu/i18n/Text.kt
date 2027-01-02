@@ -55,14 +55,26 @@ fun Text(
     var step by remember(shown, maxLines) { mutableIntStateOf(0) }
     val (scale, extra) = if (fit) FIT[step] else FIT[0]
     MaterialText(
-        shown, modifier, color, if (fontSize.isSpecified) fontSize * scale else fontSize, fontStyle, fontWeight, fontFamily, letterSpacing,
-        textDecoration, textAlign, if (lineHeight.isSpecified) lineHeight * scale else lineHeight, overflow, softWrap,
-        if (fit) maxLines + extra else maxLines, minLines,
-        { result ->
+        text = shown,
+        modifier = modifier,
+        color = color,
+        fontSize = if (fontSize.isSpecified) fontSize * scale else fontSize,
+        fontStyle = fontStyle,
+        fontWeight = fontWeight,
+        fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
+        textDecoration = textDecoration,
+        textAlign = textAlign,
+        lineHeight = if (lineHeight.isSpecified) lineHeight * scale else lineHeight,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = if (fit) maxLines + extra else maxLines,
+        minLines = minLines,
+        onTextLayout = { result ->
             onTextLayout?.invoke(result)
             if (fit && result.hasVisualOverflow && step < FIT.lastIndex) step++
         },
-        if (scale == 1f) style else style.copy(
+        style = if (scale == 1f) style else style.copy(
             fontSize = if (style.fontSize.isSpecified) style.fontSize * scale else style.fontSize,
             lineHeight = if (style.lineHeight.isSpecified) style.lineHeight * scale else style.lineHeight,
         ),
@@ -97,7 +109,23 @@ fun Text(
     style: TextStyle = LocalTextStyle.current,
 ) {
     MaterialText(
-        text, modifier, color, fontSize, fontStyle, fontWeight, fontFamily, letterSpacing, textDecoration, textAlign, lineHeight,
-        overflow, softWrap, maxLines, minLines, inlineContent, onTextLayout, style,
+        text = text,
+        modifier = modifier,
+        color = color,
+        fontSize = fontSize,
+        fontStyle = fontStyle,
+        fontWeight = fontWeight,
+        fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
+        textDecoration = textDecoration,
+        textAlign = textAlign,
+        lineHeight = lineHeight,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        inlineContent = inlineContent,
+        onTextLayout = onTextLayout,
+        style = style,
     )
 }
