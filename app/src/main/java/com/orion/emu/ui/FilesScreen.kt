@@ -847,7 +847,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
 
     if (sortDialog) {
         ChoiceDialog(
-            "Sort by", SortOrder.entries, sortOrder, { sortDialog = false },
+            "Sort by", SortOrder.entries.map { it to it.label }, sortOrder, { sortDialog = false },
             detail = { order ->
                 when (order) {
                     SortOrder.NAME_ASC, SortOrder.NAME_DESC -> "Folders first, then by name"
