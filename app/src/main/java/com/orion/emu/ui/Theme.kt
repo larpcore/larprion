@@ -681,7 +681,7 @@ private fun newBackgroundFile(context: Context): File {
 
 /**
  * Renames a saved picture to an extension image loaders recognise. A picture whose header is known (or whose
- * picker MIME type says image/*) is kept even if BitmapFactory cannot probe it here: some formats decode fine
+ * picker MIME type is an image type) is kept even if BitmapFactory cannot probe it here: some formats decode fine
  * through Coil/ImageDecoder but return empty bounds, and rejecting those showed a false read error.
  */
 private fun prepareBackgroundImage(file: File, mime: String? = null): File? {
@@ -934,7 +934,6 @@ private fun Material3RolePreview(modifier: Modifier = Modifier) {
     }
 }
 
-/** Settings → Theme and appearance: Material 3 colour roles, presets, background, cards, the floating bar and motion blur. */
 /** Wrapping Material 3 choice chips for lists too long for a single segmented row. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -954,6 +953,7 @@ private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) ->
     }
 }
 
+/** Settings → Theme and appearance: Material 3 colour roles, presets, background, cards, the floating bar and motion blur. */
 @Composable
 fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
     val context = LocalContext.current
