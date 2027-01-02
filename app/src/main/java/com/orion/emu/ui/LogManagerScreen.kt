@@ -256,6 +256,16 @@ fun LogManagerScreen(model: LibraryViewModel) {
         if (selected != null) selectedId = null else selectedGameId = null
     }
 
+    val screen = LocalScreenful.current
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    val page = PaddingValues(
+        start = safe.calculateStartPadding(direction) + screen.gutter,
+        end = safe.calculateEndPadding(direction) + screen.gutter,
+        top = safe.calculateTopPadding() + 10.dp,
+        bottom = safe.calculateBottomPadding() + 16.dp,
+    )
+    val wide = Modifier.widthIn(max = 680.dp)
     val pageState = rememberSaveableStateHolder()
     val target = LogPage(selectedId, selectedGameId)
     AnimatedContent(

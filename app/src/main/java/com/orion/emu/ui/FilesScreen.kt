@@ -684,10 +684,12 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
         targetState = current,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
+            val target = targetState
+            val initial = initialState
             val deeper = when {
-                targetState == null -> false
-                initialState == null -> true
-                else -> targetState.absolutePath.count { it == '/' } > initialState.absolutePath.count { it == '/' }
+                target == null -> false
+                initial == null -> true
+                else -> target.absolutePath.count { it == '/' } > initial.absolutePath.count { it == '/' }
             }
             if (deeper) forward() else backward()
         },
