@@ -190,7 +190,7 @@ fun OrionTheme(content: @Composable () -> Unit) {
     val resolved = remember(saved, systemDark) { resolveTheme(saved, systemDark) }
     val theme = resolved.config
     androidx.compose.runtime.SideEffect {
-        ThemeStore.setActive(theme)
+        ThemeStore.resolveActive(theme)
         applyThemeColors(theme, resolved.material3)
         val activity = view.context as? android.app.Activity
         if (activity != null) {

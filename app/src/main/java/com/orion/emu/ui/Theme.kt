@@ -314,7 +314,7 @@ object ThemeStore {
         private set
     private var loaded = false
 
-    fun setActive(resolved: ThemeConfig) { if (active != resolved) active = resolved }
+    fun resolveActive(resolved: ThemeConfig) { if (active != resolved) active = resolved }
 
     /** Reads the saved theme again, after a restore has replaced the preferences under it. */
     fun reload(context: Context) {
