@@ -219,7 +219,7 @@ private fun TopButtons(model: LibraryViewModel, game: Game, name: () -> Float, o
         RoundButton(Icons.Back, "Back", onArt = true) { model.back() }
         Text(
             game.name, Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = name() },
-            color = OnArt, style = MaterialTheme.typography.titleMedium.copy(shadow = OnArtHalo), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = OnArt, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         RoundButton(if (game.info.favourite) Icons.Star else Icons.StarOutline, "Favourite", Modifier.padDown(), tint = if (game.info.favourite) Amber else Ink, onArt = true) { model.favourite(game) }
         Spacer(Modifier.width(10.dp))
@@ -347,7 +347,7 @@ private fun Identity(game: Game, fetching: Boolean, cover: Boolean = true, onArt
         Column {
             Text(
                 game.name, color = titleInk,
-                style = if (onArt) MaterialTheme.typography.titleLarge.copy(shadow = OnArtHalo) else MaterialTheme.typography.titleLarge,
+                style = if (onArt) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleLarge,
             )
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -360,7 +360,7 @@ private fun Identity(game: Game, fetching: Boolean, cover: Boolean = true, onArt
             val played = playedText(game)
             if (played != null) Text(
                 played, Modifier.padding(top = 8.dp), color = playedInk,
-                style = if (onArt) MaterialTheme.typography.bodySmall.copy(shadow = OnArtHalo) else MaterialTheme.typography.bodySmall,
+                style = if (onArt) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodySmall,
             )
         }
     }

@@ -138,7 +138,7 @@ fun ArtworkScreen(model: LibraryViewModel, host: Host, id: String) {
                 Text(
                     if (!online) "Switch on “Find covers online” in Settings to see what the stores have."
                     else "The stores have nothing of this kind. “Wrong or missing art?” on the game page searches under another name.",
-                    Modifier.padding(horizontal = 8.dp, vertical = 12.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall.copy(shadow = Halo),
+                    Modifier.padding(horizontal = 8.dp, vertical = 12.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                 )
             }
         }

@@ -244,7 +244,7 @@ fun ComponentsScreen(model: LibraryViewModel, host: Host) {
                     item(key = "use") {
                         Text(
                             "An added driver is chosen in a game's or container's settings, under Driver. DXML always uses the phone's own. If games stop starting, choose System again.",
-                            wide.fillMaxWidth().padding(horizontal = 16.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall.copy(shadow = Halo),
+                            wide.fillMaxWidth().padding(horizontal = 16.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                         )
                     }
                     val have = found.installed.mapNotNull { it.from }.toSet()
@@ -380,7 +380,7 @@ private fun facts(model: LibraryViewModel, kind: Packages.Kind, profile: Content
 @Composable
 private fun Heading(text: String, modifier: Modifier) = Text(
     com.orion.emu.i18n.Tr.t(text).uppercase(), modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp), color = InkFaint,
-    style = MaterialTheme.typography.labelMedium.copy(shadow = Halo),
+    style = MaterialTheme.typography.labelMedium,
 )
 
 /** One package that can be had, or is on its way. */

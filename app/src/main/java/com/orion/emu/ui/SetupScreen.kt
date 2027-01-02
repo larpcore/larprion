@@ -331,7 +331,7 @@ private fun Tab(section: Section, chosen: Boolean, modifier: Modifier, onClick: 
 
 @Composable
 private fun Note(text: String) {
-    Text(text, Modifier.padding(horizontal = 16.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall.copy(shadow = Halo))
+    Text(text, Modifier.padding(horizontal = 16.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall)
 }
 
 private fun values(vararg pairs: Pair<String, String>) = pairs.map { Choice(it.first, it.second) }

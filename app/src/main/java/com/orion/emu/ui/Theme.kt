@@ -3,8 +3,6 @@ package com.orion.emu.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,7 +85,7 @@ data class ThemeConfig(
     val tabMarginDp: Float = 14f,
     val tabIndicatorAlpha: Float = 0.28f,
     /** Whether the custom moving selection pill is drawn; off uses the standard Material 3 tab bar. */
-    val pillEnabled: Boolean = false,
+    val pillEnabled: Boolean = true,
     val customPillColor: Boolean = false,
     val pillColor: Long = 0xFFFFAD66,
     /** The pill's own look, independent of the theme and of the tab bar's liquid glass: Solid / Glass / Gradient / Outline. */
@@ -107,14 +105,10 @@ data class ThemeConfig(
     // cards & motion
     val themedCards: Boolean = true,
     val cardOpacity: Float = 1f,
-    val cardBlur: Boolean = false,
-    val cardBlurDp: Float = 18f,
     val customTextColor: Boolean = false,
     val textColor: Long = 0xFFF5F5F7,
     val customHeadingColor: Boolean = false,
     val headingColor: Long = 0xFFF5F5F7,
-    val motionBlur: Boolean = false,
-    val motionBlurAmount: Float = 12f,
     // Material 3: a seed colour becomes the complete tonal role scheme (light, dark, or following the phone)
     val material3Seed: Long = 0xFF2DD4BF,
     /** System / Light / Dark. */
@@ -151,7 +145,7 @@ val ThemePresets: List<ThemePreset> = listOf(
             preset = "Liquid Glass", material3Seed = 0xFF7DD3FC, material3Style = "Vibrant",
             liquidGlass = true, glassBlurDp = 42f, glassTintAlpha = 0.30f, glassHighlight = 0.85f,
             tabCornerDp = 34f, tabSizeScale = 1.08f, tabIndicatorAlpha = 0.35f, pillEnabled = true,
-            pillStyle = "Glass", motionBlur = true, motionBlurAmount = 10f,
+            pillStyle = "Glass",
         ),
     ),
     ThemePreset(
@@ -470,10 +464,8 @@ object ThemeStore {
         put("gradientBackground", c.gradientBackground); put("backgroundDim", c.backgroundDim.toDouble()); put("adaptColorsFromBackground", c.adaptColorsFromBackground)
         put("backgroundBlurDp", c.backgroundBlurDp.toDouble()); put("backgroundZoom", c.backgroundZoom.toDouble())
         put("themedCards", c.themedCards); put("cardOpacity", c.cardOpacity.toDouble())
-        put("cardBlur", c.cardBlur); put("cardBlurDp", c.cardBlurDp.toDouble())
         put("customTextColor", c.customTextColor); put("textColor", c.textColor)
         put("customHeadingColor", c.customHeadingColor); put("headingColor", c.headingColor)
-        put("motionBlur", c.motionBlur); put("motionBlurAmount", c.motionBlurAmount.toDouble())
         // marker only: the old Glass/Material 3 mode switch is gone and Material 3 is always the design engine
         put("material3", true); put("material3Seed", c.material3Seed); put("material3Mode", c.material3Mode)
         put("material3Style", c.material3Style); put("material3AutoBackground", c.material3AutoBackground)
@@ -538,12 +530,10 @@ object ThemeStore {
             backgroundZoom = float("backgroundZoom", d.backgroundZoom),
             adaptColorsFromBackground = bool("adaptColorsFromBackground", d.adaptColorsFromBackground),
             themedCards = bool("themedCards", d.themedCards), cardOpacity = float("cardOpacity", d.cardOpacity).coerceIn(0.2f, 1f),
-            cardBlur = bool("cardBlur", d.cardBlur), cardBlurDp = float("cardBlurDp", d.cardBlurDp),
             customTextColor = bool("customTextColor", d.customTextColor), textColor = long("textColor", d.textColor),
             customHeadingColor = bool("customHeadingColor", d.customHeadingColor), headingColor = long("headingColor", d.headingColor),
-            motionBlur = bool("motionBlur", d.motionBlur), motionBlurAmount = float("motionBlurAmount", d.motionBlurAmount),
             material3Seed = seed,
-            material3Mode = o.optString("material3Mode", d.material3Mode).takeIf { it == "System" || it == "Light" || it == "Dark" } ?: d.material3Mode,
+            material3Mode = o.optString("material3Mode", d.material3Mode).takeIf { it == "System" || it == "Light" || it == "Dark" || it == "Amoled" } ?: d.material3Mode,
             material3Style = o.optString("material3Style", d.material3Style).takeIf { it in Material3PaletteStyles } ?: d.material3Style,
             material3AutoBackground = autoBackground,
             material3Background = background,
@@ -809,23 +799,6 @@ fun ThemeBackground(config: ThemeConfig) {
             )
         }
     }
-}
-
-/**
- * Motion blur for the whole UI: while the screen or tab changes, the page is briefly smeared and settles.
- * A no-op where the toggle is off, and (inside [blur]) before Android 12.
- */
-@Composable
-fun Modifier.motionBlurred(key: Any?): Modifier {
-    val config = LocalTheme.current
-    if (!config.motionBlur || config.motionBlurAmount <= 0.01f) return this
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(key, config.motionBlurAmount) {
-        anim.snapTo(config.motionBlurAmount)
-        anim.animateTo(0f, tween(380))
-    }
-    val radius = anim.value
-    return if (radius < 0.4f) this else this.blur(radius.dp)
 }
 
 // ---------------------------------------------------------------------------
@@ -1134,7 +1107,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                         Text("Appearance", color = Ink, style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(8.dp))
-                        val modes = listOf("System", "Light", "Dark")
+                        val modes = listOf("System", "Light", "Dark", "AMOLED")
                         Segmented(modes, modes.indexOf(config.material3Mode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
                             patch { cfg -> cfg.copy(material3Mode = modes[index]) }
                         }
@@ -1191,46 +1164,49 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
             item {
                 SettingsGroup("Floating tab bar", wide) {
                     Text(
-                        "The Material 3 tab bar can float, blur what passes behind it, and take your own pill colour and style.",
+                        "The Material 3 tab bar can float, blur what passes behind it, and take your own pill colour, style and size.",
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                     )
                     ToggleRow("Selection pill", "The moving highlight behind the active tab; off uses the standard Material 3 bar", Icons.Drop, config.pillEnabled) { patch { cfg -> cfg.copy(pillEnabled = it) } }
-                    if (config.pillEnabled) {
-                        ToggleRow("Swipeable tab bar", "Swipe the bar sideways to change tabs", Icons.Stretch, config.swipeableTabBar) { patch { cfg -> cfg.copy(swipeableTabBar = it) } }
-                        ToggleRow("Liquid glass", "Blurs what passes behind the bar, like frosted glass", Icons.Drop, config.liquidGlass) { patch { cfg -> cfg.copy(liquidGlass = it) } }
-                        ToggleRow("Glow", "A soft accent shadow under the bar and the add button", Icons.Sun, config.tabBarGlow) { patch { cfg -> cfg.copy(tabBarGlow = it) } }
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            Text("Pill style", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                            Spacer(Modifier.height(8.dp))
-                            val styles = listOf("Solid", "Glass", "Gradient", "Outline")
-                            Segmented(styles, styles.indexOf(config.pillStyle).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                                patch { cfg -> cfg.copy(pillStyle = styles[index]) }
-                            }
+                    // Changing any of the floating bar's customisations turns the custom selection pill on for you.
+                    fun barPatch(transform: (ThemeConfig) -> ThemeConfig) = patch { cfg -> transform(cfg).copy(pillEnabled = true) }
+                    ToggleRow("Swipeable tab bar", "Swipe the bar sideways to change tabs", Icons.Stretch, config.swipeableTabBar) { barPatch { cfg -> cfg.copy(swipeableTabBar = it) } }
+                    ToggleRow("Liquid glass", "Blurs what passes behind the bar, like frosted glass", Icons.Drop, config.liquidGlass) { barPatch { cfg -> cfg.copy(liquidGlass = it) } }
+                    SliderRow("Glass blur", config.glassBlurDp, 0f..48f, "${config.glassBlurDp.toInt()} dp", config.liquidGlass) { barPatch { cfg -> cfg.copy(glassBlurDp = it) } }
+                    SliderRow("Glass tint", config.glassTintAlpha, 0f..0.95f, "${(config.glassTintAlpha * 100).toInt()}%", config.liquidGlass) { barPatch { cfg -> cfg.copy(glassTintAlpha = it) } }
+                    SliderRow("Edge highlight", config.glassHighlight, 0f..1f, "${(config.glassHighlight * 100).toInt()}%", config.liquidGlass) { barPatch { cfg -> cfg.copy(glassHighlight = it) } }
+                    ToggleRow("Glow", "A soft accent shadow under the bar and the add button", Icons.Sun, config.tabBarGlow) { barPatch { cfg -> cfg.copy(tabBarGlow = it) } }
+                    SliderRow("Corner radius", config.tabCornerDp, 6f..40f, "${config.tabCornerDp.toInt()} dp") { barPatch { cfg -> cfg.copy(tabCornerDp = it) } }
+                    SliderRow("Bar size", config.tabSizeScale, 0.8f..1.4f, "${(config.tabSizeScale * 100).toInt()}%") { barPatch { cfg -> cfg.copy(tabSizeScale = it) } }
+                    SliderRow("Bottom margin", config.tabMarginDp, 0f..44f, "${config.tabMarginDp.toInt()} dp") { barPatch { cfg -> cfg.copy(tabMarginDp = it) } }
+                    SliderRow("Pill background opacity", config.tabIndicatorAlpha, 0f..0.8f, "${(config.tabIndicatorAlpha * 100).toInt()}%") { barPatch { cfg -> cfg.copy(tabIndicatorAlpha = it) } }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text("Pill style", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                        Text("Glass blurs behind the pill itself - it does not need the bar's liquid glass.", color = InkFaint, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                        val styles = listOf("Solid", "Glass", "Gradient", "Outline")
+                        Segmented(styles, styles.indexOf(config.pillStyle).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                            barPatch { cfg -> cfg.copy(pillStyle = styles[index]) }
                         }
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            Text("Pill color source", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                            Spacer(Modifier.height(8.dp))
-                            val sources = listOf("Accent", "Custom", "White", "Black")
-                            Segmented(sources, sources.indexOf(config.pillColorMode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
-                                val mode = sources[index]
-                                patch { cfg -> cfg.copy(pillColorMode = mode, customPillColor = mode == "Custom", pillColor = if (mode == "Custom" && cfg.pillColorMode != "Custom") cfg.accent else cfg.pillColor) }
-                            }
-                        }
-                        if (config.pillColorMode == "Custom") ColorPicker("Selection pill", Icons.Drop, Color(config.pillColor)) { patch { cfg -> cfg.copy(pillColor = argbOf(it.copy(alpha = 1f))) } }
-                        ToggleRow("Pill glow", "A soft shadow of the pill's own colour under it", Icons.Sun, config.pillGlow) { patch { cfg -> cfg.copy(pillGlow = it) } }
                     }
-                }
-            }
-            item {
-                SettingsGroup("Cards and motion", wide) {
-                    ToggleRow("Blur cards", "Frosted-glass blur behind option cards and dialogs - costs some GPU while scrolling", Icons.Drop, config.cardBlur) { patch { cfg -> cfg.copy(cardBlur = it) } }
-                    ToggleRow("Motion blur", "The whole UI smears briefly while screens and tabs change", Icons.Bolt, config.motionBlur) { patch { cfg -> cfg.copy(motionBlur = it) } }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text("Pill color source", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.height(8.dp))
+                        val sources = listOf("Accent", "Custom", "White", "Black")
+                        Segmented(sources, sources.indexOf(config.pillColorMode).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                            val mode = sources[index]
+                            barPatch { cfg -> cfg.copy(pillColorMode = mode, customPillColor = mode == "Custom", pillColor = if (mode == "Custom" && cfg.pillColorMode != "Custom") cfg.accent else cfg.pillColor) }
+                        }
+                    }
+                    if (config.pillColorMode == "Custom") ColorPicker("Selection pill", Icons.Drop, Color(config.pillColor)) { barPatch { cfg -> cfg.copy(pillColor = argbOf(it.copy(alpha = 1f))) } }
+                    ToggleRow("Pill glow", "A soft shadow of the pill's own colour under it", Icons.Sun, config.pillGlow) { barPatch { cfg -> cfg.copy(pillGlow = it) } }
+                    SliderRow("Pill stretch", config.pillStretch, 0f..1f, "${(config.pillStretch * 100).toInt()}%") { barPatch { cfg -> cfg.copy(pillStretch = it) } }
                 }
             }
             item {
                 SettingsGroup("Theme backup and sharing", wide) {
                     Text(
-                        "Presets, exported theme files and backups keep Material 3 seeds, palette styles, light/dark choice, backgrounds, tab bar and motion settings together.",
+                        "Presets, exported theme files and backups keep Material 3 seeds, palette styles, light/dark choice, backgrounds and tab bar settings together.",
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = InkFaint, style = MaterialTheme.typography.bodySmall,
                     )
                     SettingRow("Save current theme", detail = "Keep this mix as a preset of your own", icon = Icons.Save, onClick = { saving = true })
@@ -1340,7 +1316,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                 }
             }
         },
-    ) { SettingRow("Your picture stays chosen, but switched off", detail = "Presets, colours, tab bar and motion blur go back to the default (Midnight Ocean)", trailing = {}) }
+    ) { SettingRow("Your picture stays chosen, but switched off", detail = "Presets, colours and tab bar go back to the default (Midnight Ocean)", trailing = {}) }
 
     if (saving) TextDialog(
         "Save theme", if (config.preset != "Custom") config.preset else "", "Theme name", "Save", { saving = false },

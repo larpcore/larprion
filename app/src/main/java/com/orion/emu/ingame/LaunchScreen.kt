@@ -46,7 +46,6 @@ import com.orion.emu.ui.Ink
 import com.orion.emu.ui.InkSoft
 import com.orion.emu.ui.Night
 import com.orion.emu.ui.OnArt
-import com.orion.emu.ui.OnArtHalo
 import com.orion.emu.ui.OnArtSoft
 import com.orion.emu.ui.LocalTheme
 import com.orion.emu.ui.ThemeBackground
@@ -100,7 +99,7 @@ fun LaunchScreen(launch: Launch, onMenu: () -> Unit = {}) {
             } else {
                 Text(
                     launch.title, color = if (onArt) OnArt else Ink,
-                    style = if (onArt) MaterialTheme.typography.displaySmall.copy(shadow = OnArtHalo) else MaterialTheme.typography.displaySmall,
+                    style = if (onArt) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displaySmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }

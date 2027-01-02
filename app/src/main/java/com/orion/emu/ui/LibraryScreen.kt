@@ -459,7 +459,7 @@ private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean
         ) {
             Icon(Icons.Clock, null, Modifier.size(15.dp), tint = Amber)
             Spacer(Modifier.width(6.dp))
-            Text("Continue playing", color = OnArt, style = MaterialTheme.typography.labelLarge.copy(shadow = OnArtHalo))
+            Text("Continue playing", color = OnArt, style = MaterialTheme.typography.labelLarge)
         }
         StoreBadge(game, Modifier.align(Alignment.TopEnd).padding(14.dp))
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.Bottom) {
@@ -470,7 +470,7 @@ private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean
                 val played = playedText(game)?.let { com.orion.emu.i18n.Tr.t(it).replace(" · ", "\n") }
                 if (played != null) Text(
                     played, Modifier.padding(top = 8.dp), color = OnArtSoft,
-                    style = MaterialTheme.typography.bodySmall.copy(shadow = OnArtHalo), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -484,7 +484,7 @@ private fun Featured(game: Game, tall: Dp, modifier: Modifier, playable: Boolean
 fun TitleArt(game: Game, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.BottomStart) {
         if (game.logo != null) GameArt(game.logo, game.name, Modifier.fillMaxSize(), ContentScale.Fit, Alignment.BottomStart)
-        else Text(game.name, color = OnArt, style = MaterialTheme.typography.titleLarge.copy(shadow = OnArtHalo), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        else Text(game.name, color = OnArt, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

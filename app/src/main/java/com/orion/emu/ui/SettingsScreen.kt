@@ -140,16 +140,8 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                 val theme = ThemeStore.config
                 SettingRow(
                     "Theme and appearance", icon = Icons.Palette,
-                    detail = "Material 3 · ${theme.material3Style} · ${theme.material3Mode} appearance${if (theme.liquidGlass) " · liquid glass" else ""}${if (theme.motionBlur) " · motion blur on" else ""}",
+                    detail = "Material 3 · ${theme.material3Style} · ${theme.material3Mode} appearance${if (theme.liquidGlass) " · liquid glass" else ""}",
                     onClick = { model.open(Screen.ThemeSettings) },
-                )
-                SettingRow(
-                    "Motion blur",
-                    detail = "The whole UI smears briefly while screens and tabs change",
-                    icon = Icons.Bolt,
-                    trailing = {
-                        Toggle(theme.motionBlur) { on -> ThemeStore.modify(context) { it.copy(motionBlur = on).asCustom() } }
-                    },
                 )
             }
         }

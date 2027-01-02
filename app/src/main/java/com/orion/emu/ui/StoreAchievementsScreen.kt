@@ -109,7 +109,7 @@ private fun Line(text: String, spinning: Boolean = false) {
             CircularProgressIndicator(Modifier.size(16.dp), color = Amber, strokeWidth = 2.dp)
             Spacer(Modifier.width(10.dp))
         }
-        Text(text, color = InkSoft, style = MaterialTheme.typography.bodyMedium.copy(shadow = Halo))
+        Text(text, color = InkSoft, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

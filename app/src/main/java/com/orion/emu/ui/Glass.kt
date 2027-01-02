@@ -46,7 +46,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Constraints
@@ -179,7 +178,6 @@ var Danger by mutableStateOf(Color(0xFFFF7B72))
 val OnArt = Color(0xFFF5F5F7)
 val OnArtSoft = Color(0xC7F5F5F7)
 val OnArtChip = Color(0x99070708)
-val OnArtHalo: Shadow = Shadow(Color.Black.copy(alpha = 0.72f), Offset(0f, 1f), 10f)
 
 val AccentBrush: Brush get() = Brush.verticalGradient(listOf(AmberLight, AmberDeep))
 /** Solid sheets: dialogs, the add panel, messages. */
@@ -265,32 +263,11 @@ private val CardBase: Color get() = ThemeStore.active.cardColor
 /** The cards' own backing; a page that lays them over a picture asks for a thinner one. */
 val LocalCard = compositionLocalOf { CardBase }
 
-/** Keeps words that stand on the open sky readable when a star passes behind them. Always a dark halo:
- *  a light-theme surface colour here made light text glow and dark text blur into the background. */
-val Halo: Shadow get() = Shadow(Color.Black.copy(alpha = 0.62f), Offset.Zero, 14f)
-
 /** Dialogs opened over a running game (the layout editor) are thin glass the game shows through, and do not darken it. */
 val LocalThinDialogs = compositionLocalOf { false }
 
 /** The haze state every frosted surface samples: the dock and glass pills, whose backdrop is the page content. */
 val SharedHaze = HazeState()
-
-/** A second haze state whose capture is only the background layers (sky / wallpaper). Blurred cards sample
- * this one: they live inside the page content, so sampling the content capture would put hazeChild nodes
- * inside a haze node - which Haze forbids (and crashes on). Cards are siblings of the backdrop box instead. */
-val BackdropHaze = HazeState()
-
-/** True only inside a window that actually hosts the haze capture (the library activity, while resumed) -
- * blurred cards must never register haze areas in windows without one (dialogs, the controls editor). */
-val LocalHazeActive = compositionLocalOf { false }
-
-/** Frosted card glass: the backdrop, blurred and tinted with the card colour, under the usual glass sheen. */
-fun Modifier.blurredGlass(shape: Shape, theme: ThemeConfig): Modifier =
-    clip(shape)
-        .hazeChild(BackdropHaze, shape, HazeStyle(backgroundColor = theme.cardColor.copy(alpha = 1f), tints = listOf(HazeTint(theme.cardColor.copy(alpha = 0.45f))), blurRadius = theme.cardBlurDp.coerceIn(1f, 24f).dp, noiseFactor = 0f))
-        .background(theme.cardColor.copy(alpha = 0.55f))
-        .background(GlassFill)
-        .border(1.dp, GlassEdge, shape)
 
 /** A group of lines that lies on a pane already, so it draws no card of its own. */
 val LocalBare = compositionLocalOf { false }
@@ -731,25 +708,7 @@ fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Compo
         )
         val opacity = theme.cardOpacity.coerceIn(0.2f, 1f)
         if (bare) Column(Modifier.fillMaxWidth(), content = content)
-        else if (theme.cardBlur && LocalHazeActive.current) {
-            val shape = RoundedCornerShape(24.dp)
-            val base = MaterialTheme.colorScheme.surfaceContainerLow
-            Column(
-                Modifier.fillMaxWidth().clip(shape)
-                    .hazeChild(
-                        BackdropHaze, shape,
-                        HazeStyle(
-                            backgroundColor = base,
-                            tints = listOf(HazeTint(base.copy(alpha = 0.45f))),
-                            blurRadius = theme.cardBlurDp.coerceIn(1f, 24f).dp,
-                            noiseFactor = 0f,
-                        ),
-                    )
-                    .background(base.copy(alpha = 0.72f * opacity))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), shape),
-                content = content,
-            )
-        } else Surface(
+        else Surface(
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = opacity),
         ) { Column(Modifier.fillMaxWidth(), content = content) }

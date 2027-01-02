@@ -367,7 +367,7 @@ fun SaveBackupsScreen(model: LibraryViewModel, host: Host, id: String) {
                 Text(
                     if (!view.played) "How this works:\n1. Play the game and save once. Orion lists here the files it wrote.\n2. Tap + next to them, then Back up now.\n3. New phone or reinstalled Orion? Use Import a backup, then tap the backup to put it back."
                     else "Nothing new was seen since the last start. Tap Choose what to back up and pick the game's save folders, or play, save, and come back. Have a backup file already? Import a backup.",
-                    wide.padding(horizontal = 16.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium.copy(shadow = Halo),
+                    wide.padding(horizontal = 16.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium,
                 )
             }
             item {

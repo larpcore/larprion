@@ -211,7 +211,7 @@ private fun Heading(phase: Phase, install: Install, size: String, access: Boolea
                 Phase.DONE -> "Orion is ready"
             },
             color = Ink,
-            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, shadow = Halo),
+            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
         )
         Spacer(Modifier.height(10.dp))
         Text(
@@ -225,7 +225,7 @@ private fun Heading(phase: Phase, install: Install, size: String, access: Boolea
                 Phase.DONE -> "Everything is in place."
             },
             color = Quiet, modifier = Modifier.heightIn(min = 66.dp),
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp, shadow = Halo),
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp),
         )
     }
 }

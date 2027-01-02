@@ -177,14 +177,9 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
             if (model.stack.size > 1) model.back() else model.tab = 0
         }
 
-        CompositionLocalProvider(LocalScreenful provides screen, LocalHazeActive provides resumed) {
-        // the background layers get their own haze capture, which blurred cards (further down, as siblings,
-        // never descendants of this node) sample; the moving sky is outside what the dock blurs, so that
-        // the dock's blur does not have to follow it all the time
-        Box(Modifier.fillMaxSize().haze(BackdropHaze)) {
-            ThemeBackground(theme)
-        }
-        Box(Modifier.fillMaxSize().then(if (resumed) Modifier.haze(haze) else Modifier).motionBlurred(model.stack.last().toString())) {
+        CompositionLocalProvider(LocalScreenful provides screen) {
+        ThemeBackground(theme)
+        Box(Modifier.fillMaxSize().then(if (resumed) Modifier.haze(haze) else Modifier)) {
             var depth by remember { mutableStateOf(model.stack.size) }
             val goingBack = model.stack.size < depth
             LaunchedEffect(model.stack.size) { depth = model.stack.size }
@@ -269,7 +264,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
 private fun Home(model: LibraryViewModel, host: Host, landscape: Boolean, padding: PaddingValues) {
     val saved = rememberSaveableStateHolder()
     AnimatedContent(
-        model.tab, Modifier.fillMaxSize().motionBlurred(model.tab),
+        model.tab, Modifier.fillMaxSize(),
         transitionSpec = {
             val side: AnimatedContentTransitionScope.SlideDirection =
                 if (targetState > initialState) AnimatedContentTransitionScope.SlideDirection.Start else AnimatedContentTransitionScope.SlideDirection.End
@@ -469,17 +464,18 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
         Box(glassy.then(swipe).padding(if (small) 4.dp else 5.dp)) {
             // the pill's own look: Material 3 tonal roles by default; styles only change its fill and edge
             val pillBorder = when (theme.pillStyle) {
-                "Outline" -> Modifier.border(1.5.dp, pillStrong, CircleShape)
+                "Outline" -> Modifier.border(1.5.dp, pillStrong.copy(alpha = theme.tabIndicatorAlpha.coerceIn(0f, 1f)), CircleShape)
                 "Glass" -> Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.6f), CircleShape)
                 else -> Modifier
             }
+            val pillAlpha = theme.tabIndicatorAlpha.coerceIn(0f, 1f)
             val pillFill: Modifier = when (theme.pillStyle) {
                 "Outline" -> Modifier
-                "Glass" -> Modifier.hazeChild(haze, CircleShape, dev.chrisbanes.haze.HazeStyle(backgroundColor = barColor, tints = listOf(dev.chrisbanes.haze.HazeTint(pillPaint.copy(alpha = 0.55f))), blurRadius = theme.glassBlurDp.dp, noiseFactor = 0.03f))
-                    .background(Brush.verticalGradient(listOf(scheme.surfaceBright.copy(alpha = 0.22f), scheme.surfaceBright.copy(alpha = 0.06f))))
-                "Gradient" -> if (theme.pillColorMode == "Accent") Modifier.background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.secondaryContainer)))
-                    else Modifier.background(Brush.linearGradient(listOf(pillPaint.lightened(0.15f), pillPaint.darkened(0.10f))))
-                else -> Modifier.background(pillPaint)
+                "Glass" -> Modifier.hazeChild(haze, CircleShape, dev.chrisbanes.haze.HazeStyle(backgroundColor = barColor, tints = listOf(dev.chrisbanes.haze.HazeTint(pillPaint.copy(alpha = pillAlpha))), blurRadius = theme.glassBlurDp.dp, noiseFactor = 0.03f))
+                    .background(Brush.verticalGradient(listOf(scheme.surfaceBright.copy(alpha = 0.22f + pillAlpha * 0.3f), scheme.surfaceBright.copy(alpha = 0.06f))))
+                "Gradient" -> if (theme.pillColorMode == "Accent") Modifier.background(Brush.linearGradient(listOf(scheme.primaryContainer.copy(alpha = pillAlpha), scheme.secondaryContainer.copy(alpha = pillAlpha))))
+                    else Modifier.background(Brush.linearGradient(listOf(pillPaint.lightened(0.15f).copy(alpha = pillAlpha), pillPaint.darkened(0.10f).copy(alpha = pillAlpha))))
+                else -> Modifier.background(pillPaint.copy(alpha = pillAlpha))
             }
             Box(
                 Modifier.offset(x = if (landscape) 0.dp else pillPos, y = if (landscape) pillPos else 0.dp)
@@ -707,13 +703,13 @@ fun ScreenTitle(
             val style = if (onBack == null) large.copy(fontWeight = FontWeight.Bold, letterSpacing = if (com.orion.emu.i18n.Tr.current.rtl) 0.sp else (-0.8).sp) else type.titleLarge
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (mark != null) Icon(mark, null, Modifier.padding(end = 10.dp).size(24.dp), tint = headingInk)
-                Text(title, Modifier.weight(1f, fill = false), color = headingInk, style = style.copy(shadow = Halo), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, Modifier.weight(1f, fill = false), color = headingInk, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (tally != null) Text(
                     tally, Modifier.padding(start = 10.dp).glass(CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
                     color = Amber, style = type.labelLarge, maxLines = 1,
                 )
             }
-            if (subtitle != null) Text(subtitle, color = headingInk.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium.copy(shadow = Halo), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, color = headingInk.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { actions() }
     }
