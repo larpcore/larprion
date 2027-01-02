@@ -14,6 +14,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -807,6 +810,25 @@ private fun Material3RolePreview(modifier: Modifier = Modifier) {
 }
 
 /** Settings → Theme and appearance: Material 3 colour roles, presets, background, cards, the floating bar and motion blur. */
+/** Wrapping Material 3 choice chips for lists too long for a single segmented row. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionChips(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEachIndexed { index, option ->
+            FilterChip(
+                selected = index == selected,
+                onClick = { onSelect(index) },
+                label = { Text(option, style = MaterialTheme.typography.labelLarge, maxLines = 1) },
+            )
+        }
+    }
+}
+
 @Composable
 fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
     val context = LocalContext.current
@@ -957,7 +979,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                         Text("Palette style", color = Ink, style = MaterialTheme.typography.bodyLarge)
                         Text("How Material 3 derives the tonal roles from the seed.", color = InkFaint, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(8.dp))
-                        Segmented(Material3PaletteStyles, Material3PaletteStyles.indexOf(config.material3Style).coerceAtLeast(0), Modifier.fillMaxWidth()) { index ->
+                        OptionChips(Material3PaletteStyles, Material3PaletteStyles.indexOf(config.material3Style).coerceAtLeast(0)) { index ->
                             patch { cfg -> cfg.copy(material3Style = Material3PaletteStyles[index]) }
                         }
                     }
