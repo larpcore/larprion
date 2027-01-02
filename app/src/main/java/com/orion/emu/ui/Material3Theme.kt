@@ -221,8 +221,11 @@ fun resolveTheme(config: ThemeConfig, systemDark: Boolean): ResolvedTheme {
     }
     val mapped = config.copy(
         accent = argbOf(scheme.primary),
-        background = argbOf(scheme.surface),
-        card = argbOf(scheme.surfaceContainerHigh),
+        // Carry the chosen surface override directly as the app palette's background/card too, so every
+        // screen that reads ThemeConfig.backgroundColor (background layer, window, launch/editor screens)
+        // follows the same colour as the Material 3 scheme.
+        background = if (!config.material3AutoBackground) config.material3Background else argbOf(scheme.surface),
+        card = if (!config.material3AutoCards) config.material3Card else argbOf(scheme.surfaceContainerHigh),
         headingColor = if (config.customHeadingColor) config.headingColor else argbOf(scheme.onSurface),
     )
     return ResolvedTheme(mapped, scheme, dark)

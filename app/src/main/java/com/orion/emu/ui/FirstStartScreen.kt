@@ -148,8 +148,9 @@ fun FirstStartScreen(model: LibraryViewModel, host: Host, install: Install) {
     val access = model.fileAccess && (Build.VERSION.SDK_INT < 33 || model.notificationsAllowed)
     val size = Formatter.formatShortFileSize(LocalContext.current, install.bytes)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Night).clickable(remember { MutableInteractionSource() }, indication = null) {}) {
-        OrionSky(Modifier.fillMaxSize())
+    BoxWithConstraints(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {}) {
+        // the chosen Material 3 background colour, picture or gradient shows through this setup overlay too
+        ThemeBackground(LocalTheme.current)
         // the words lie on a soft shade, and below them the day comes up as Orion gets ready
         Canvas(Modifier.fillMaxSize()) {
             drawRect(Color(0x80000000))

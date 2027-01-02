@@ -3,8 +3,6 @@ package com.orion.emu.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -357,6 +355,13 @@ object ThemeStore {
         saver.postDelayed(pendingSave, 350)
     }
 
+    /** Writes any coalesced theme change now - used for one-off changes such as picking a background picture. */
+    fun flush(context: Context) {
+        appContext = context.applicationContext
+        saver.removeCallbacks(pendingSave)
+        pendingSave.run()
+    }
+
     /** Applies [transform] to the current config and saves the result - the one safe way to write a theme change. */
     fun modify(context: Context, transform: (ThemeConfig) -> ThemeConfig) = update(context, transform(config))
 
@@ -382,7 +387,7 @@ object ThemeStore {
         val source = config.backgroundImagePath.takeIf { it.isNotBlank() }?.let { File(it) }
         if (source != null && source.isFile) {
             val dir = File(context.filesDir, "theme_presets").apply { mkdirs() }
-            val dest = File(dir, clean.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".img")
+            val dest = File(dir, clean.replace(Regex("[^A-Za-z0-9_-]"), "_") + "." + imageFormatOf(source))
             // re-saving the preset whose picture is already applied: source IS dest - truncating it first would wipe the picture
             if (source.absolutePath == dest.absolutePath) {
                 stored = stored.copy(backgroundImagePath = dest.absolutePath)
@@ -614,18 +619,75 @@ private fun extractAdaptedColors(path: String): AdaptedColors? {
     return AdaptedColors(argbOf(accent), tinted(24), tinted(44))
 }
 
+/** The picture's real format, read from its header so saved wallpapers carry an extension image loaders recognise. */
+private fun imageFormatOf(file: File): String {
+    val head = ByteArray(12)
+    val read = runCatching { file.inputStream().use { it.read(head) } }.getOrDefault(-1)
+    if (read < 2) return "img"
+    fun at(i: Int) = head[i].toInt() and 0xFF
+    return when {
+        read >= 3 && at(0) == 0xFF && at(1) == 0xD8 && at(2) == 0xFF -> "jpg"
+        read >= 8 && at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4E && at(3) == 0x47 && at(4) == 0x0D && at(5) == 0x0A && at(6) == 0x1A && at(7) == 0x0A -> "png"
+        read >= 6 && at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x38 -> "gif"
+        read >= 12 && at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46 && at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50 -> "webp"
+        read >= 2 && at(0) == 0x42 && at(1) == 0x4D -> "bmp"
+        read >= 12 && at(4) == 0x66 && at(5) == 0x74 && at(6) == 0x79 && at(7) == 0x70 -> "heic"
+        else -> "img"
+    }
+}
+
+/** A fresh, app-private destination for a picked or imported background picture. */
+private fun newBackgroundFile(context: Context): File {
+    val stamp = System.currentTimeMillis()
+    val unique = "$stamp-${System.nanoTime()}"
+    return File(context.filesDir, "theme_background_$unique.tmp")
+}
+
+/** Verifies a saved picture decodes and renames it to its real extension; null means it is not a usable image. */
+private fun prepareBackgroundImage(file: File): File? {
+    if (!file.isFile || file.length() <= 0L) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val ext = imageFormatOf(file)
+    if (ext == "img" || file.extension.equals(ext, ignoreCase = true)) return file
+    val renamed = File(file.parentFile, file.nameWithoutExtension + "." + ext)
+    runCatching { if (renamed.exists()) renamed.delete() }
+    return if (runCatching { file.renameTo(renamed) }.getOrDefault(false)) renamed else file
+}
+
+/** Copies a picked image into app storage, validating it and keeping the old picture untouched if it fails. */
+private fun saveBackgroundImage(context: Context, input: java.io.InputStream): File? {
+    val temp = newBackgroundFile(context)
+    val copied = runCatching {
+        input.use { src -> temp.outputStream().use { src.copyTo(it) } }
+        temp.length() > 0L
+    }.getOrDefault(false)
+    if (!copied) {
+        temp.delete()
+        return null
+    }
+    return prepareBackgroundImage(temp) ?: run {
+        temp.delete()
+        null
+    }
+}
+
 /** Shows the chosen background picture or the Material 3 surface behind everything. */
 @Composable
 fun ThemeBackground(config: ThemeConfig) {
     val context = LocalContext.current
-    val file = remember(config.backgroundImagePath) { config.backgroundImagePath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile } }
-    val blurred = config.backgroundBlurDp > 0f
+    val file = remember(config.backgroundImagePath) {
+        config.backgroundImagePath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile && it.length() > 0L }
+    }
+    val blurred = config.backgroundBlurDp > 0.01f
     val request = remember(file, blurred) {
         file?.let {
+            val key = "${it.absolutePath}_${it.lastModified()}_${it.length()}"
             val builder = ImageRequest.Builder(context).data(it)
-                .memoryCacheKey(it.absolutePath + "_" + it.lastModified())
-                .diskCacheKey(it.absolutePath + "_" + it.lastModified())
-                .crossfade(300)
+                .memoryCacheKey(key)
+                .diskCacheKey(key)
+                .crossfade(220)
             if (blurred) {
                 // under a blur nobody can tell half resolution from full, but the bitmap is a quarter the size
                 val metrics = context.resources.displayMetrics
@@ -634,24 +696,31 @@ fun ThemeBackground(config: ThemeConfig) {
             builder.build()
         }
     }
-    when {
-        config.customBackground && file != null && request != null -> {
-            AsyncImage(
-                model = request, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-                    .graphicsLayer { scaleX = config.backgroundZoom; scaleY = config.backgroundZoom }
-                    .blur(config.backgroundBlurDp.dp),
-            )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = config.backgroundDim)))
-        }
-        config.gradientBackground -> Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(config.backgroundColor.lightened(0.08f), config.backgroundColor, config.accentColor.copy(alpha = 0.16f)),
+    // Paint the chosen background colour underneath everything: an image that is still loading, or that cannot
+    // be decoded, must never leave the page transparent or stuck on a stale colour.
+    Box(Modifier.fillMaxSize().background(config.backgroundColor)) {
+        when {
+            config.customBackground && file != null && request != null -> {
+                var failed by remember(file) { mutableStateOf(false) }
+                if (!failed) {
+                    AsyncImage(
+                        model = request, contentDescription = null, contentScale = ContentScale.Crop,
+                        onError = { failed = true },
+                        modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { scaleX = config.backgroundZoom; scaleY = config.backgroundZoom }
+                            .then(if (blurred) Modifier.blur(config.backgroundBlurDp.dp) else Modifier),
+                    )
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = config.backgroundDim)))
+                }
+            }
+            config.gradientBackground -> Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(config.backgroundColor.lightened(0.08f), config.backgroundColor, config.accentColor.copy(alpha = 0.16f)),
+                    ),
                 ),
-            ),
-        )
-        else -> Box(Modifier.fillMaxSize().background(config.backgroundColor))
+            )
+        }
     }
 }
 
@@ -851,23 +920,21 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
     fun importFrom(text: String?, imageFile: File? = null) {
         val imported = text?.let { ThemeStore.importJsonDetailed(it) }.orEmpty()
         if (imported.isEmpty()) {
+            imageFile?.delete()
             model.message = "No theme JSON found there"
             return
         }
         scope.launch(Dispatchers.IO) {
             val names = mutableListOf<String>()
+            val sharedImage = imageFile?.let { prepareBackgroundImage(it) }
             for ((preset, imageBase64) in imported) {
                 var cfg = preset.config
-                if (imageFile != null && imageFile.isFile) {
-                    cfg = cfg.copy(customBackground = true, backgroundImagePath = imageFile.absolutePath)
+                if (sharedImage != null) {
+                    cfg = cfg.copy(customBackground = true, backgroundImagePath = sharedImage.absolutePath)
                 } else if (!imageBase64.isNullOrBlank()) {
                     val bytes = runCatching { android.util.Base64.decode(imageBase64, android.util.Base64.DEFAULT) }.getOrNull()
-                    if (bytes != null) {
-                        val dest = File(context.filesDir, "theme_background_${System.currentTimeMillis()}.img")
-                        if (runCatching { dest.writeBytes(bytes); dest.isFile }.getOrDefault(false)) {
-                            cfg = cfg.copy(customBackground = true, backgroundImagePath = dest.absolutePath)
-                        }
-                    }
+                    val dest = bytes?.let { saveBackgroundImage(context, java.io.ByteArrayInputStream(it)) }
+                    if (dest != null) cfg = cfg.copy(customBackground = true, backgroundImagePath = dest.absolutePath)
                 }
                 ThemeStore.savePreset(context, preset.name, cfg)
                 names += preset.name
@@ -878,19 +945,24 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
             }
         }
     }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            // a fresh filename every pick: reusing one path let the image loader serve its stale cached bitmap
-            val dest = File(context.filesDir, "theme_background_${System.currentTimeMillis()}.img")
+    fun pickBackground() {
+        // the Activity owns the picker callback, so leaving this screen mid-pick does not drop the result
+        host.pickPicture { uri ->
             scope.launch(Dispatchers.IO) {
-                val ok = runCatching { context.contentResolver.openInputStream(uri)?.use { input -> dest.outputStream().use { input.copyTo(it) } } != null && dest.length() > 0 }.getOrDefault(false)
-                if (ok) {
-                    withContext(Dispatchers.Main) {
-                        val latest = ThemeStore.config
-                        latest.backgroundImagePath.takeIf { it.contains("theme_background_") && it != dest.absolutePath }?.let { runCatching { File(it).delete() } }
+                val dest = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input -> saveBackgroundImage(context, input) }
+                }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    if (dest != null) {
+                        val old = ThemeStore.config.backgroundImagePath
                         patch { it.copy(customBackground = true, backgroundImagePath = dest.absolutePath) }
+                        ThemeStore.flush(context)
+                        if (old != dest.absolutePath && old.contains("theme_background_")) runCatching { File(old).delete() }
+                        model.message = "Background picture updated"
+                    } else {
+                        model.message = "Could not read that picture"
                     }
-                } else dest.delete()
+                }
             }
         }
     }
@@ -988,16 +1060,19 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
             item {
                 SettingsGroup("Background", wide) {
                     ToggleRow("Automatic background", "Uses the generated Material 3 surface colour as the page background", Icons.Layers, config.material3AutoBackground) { patch { cfg -> cfg.copy(material3AutoBackground = it) } }
-                    if (!config.material3AutoBackground) {
-                        ColorPicker("Background", Icons.Picture, Color(config.material3Background)) { patch { cfg -> cfg.copy(material3Background = argbOf(it.copy(alpha = 1f)), material3AutoBackground = false) } }
-                    }
+                    // Always available: picking a colour switches automatic off immediately, so a background
+                    // change can never be hidden behind a toggle.
+                    val shownBackground = if (config.material3AutoBackground) MaterialTheme.colorScheme.surface else Color(config.material3Background)
+                    ColorPicker("Background color", Icons.Picture, shownBackground) { patch { cfg -> cfg.copy(material3Background = argbOf(it.copy(alpha = 1f)), material3AutoBackground = false) } }
                     ToggleRow("Custom background picture", if (config.backgroundImagePath.isBlank()) "Your picture, behind everything" else "Your picture is chosen", Icons.Picture, config.customBackground) { patch { cfg -> cfg.copy(customBackground = it) } }
-                    SettingRow("Choose a picture", detail = "Replaces the Material background while the switch above is on", icon = Icons.Picture, onClick = { imagePicker.launch("image/*") })
+                    SettingRow("Choose a picture", detail = "Replaces the Material background while the switch above is on", icon = Icons.Picture, onClick = { pickBackground() })
                     if (config.customBackground) {
                         ToggleRow("Adapt colours from background", "Picks the Material 3 seed and tinted background and cards from your picture", Icons.Palette, config.adaptColorsFromBackground) { patch { cfg -> cfg.copy(adaptColorsFromBackground = it) } }
                         SettingRow("Remove picture", icon = Icons.Trash, onClick = {
-                            config.backgroundImagePath.takeIf { it.contains("theme_background_") }?.let { runCatching { File(it).delete() } }
+                            val old = config.backgroundImagePath
                             patch { cfg -> cfg.copy(customBackground = false, backgroundImagePath = "") }
+                            ThemeStore.flush(context)
+                            old.takeIf { it.contains("theme_background_") }?.let { runCatching { File(it).delete() } }
                         })
                     }
                     if (!config.customBackground) {
@@ -1077,7 +1152,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                                             zip.closeEntry()
                                             val picture = current.backgroundImagePath.takeIf { it.isNotBlank() }?.let { File(it) }
                                             if (current.customBackground && picture != null && picture.isFile) {
-                                                zip.putNextEntry(java.util.zip.ZipEntry("background." + picture.extension.ifBlank { "jpg" }))
+                                                zip.putNextEntry(java.util.zip.ZipEntry("background." + imageFormatOf(picture).ifBlank { "jpg" }))
                                                 picture.inputStream().use { it.copyTo(zip) }
                                                 zip.closeEntry()
                                             }
@@ -1128,9 +1203,9 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                                                     when {
                                                         entry.name == "theme.json" -> text = zip.readBytes().toString(Charsets.UTF_8)
                                                         entry.name.startsWith("background") -> {
-                                                            val dest = File(context.filesDir, "theme_background_${System.currentTimeMillis()}." + entry.name.substringAfter('.', "jpg"))
+                                                            val dest = newBackgroundFile(context)
                                                             dest.outputStream().use { zip.copyTo(it) }
-                                                            if (dest.isFile && dest.length() > 0) image = dest
+                                                            if (dest.isFile && dest.length() > 0) image = dest else dest.delete()
                                                         }
                                                     }
                                                     entry = zip.nextEntry

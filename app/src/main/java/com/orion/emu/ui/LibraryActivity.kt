@@ -174,6 +174,8 @@ class LibraryActivity : ComponentActivity(), Host {
             storageReceiverActive = false
         }
         storageHandler.removeCallbacks(refreshStorageRunnable)
+        // make sure a freshly picked background picture / theme change is on disk before the app can be killed
+        ThemeStore.flush(this)
         super.onStop()
     }
 

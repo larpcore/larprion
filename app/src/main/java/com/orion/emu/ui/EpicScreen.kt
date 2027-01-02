@@ -223,7 +223,7 @@ private fun EpicSignIn(onCode: (String) -> Unit, onStep: (String) -> Unit, onBro
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     var loading by remember { mutableStateOf(true) }
     var blockedCode by remember { mutableStateOf<Int?>(null) }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(safe)) {
+    Column(Modifier.fillMaxSize().padding(safe)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.Close, "Close the sign-in", onClick = onClose)
             Spacer(Modifier.width(12.dp))

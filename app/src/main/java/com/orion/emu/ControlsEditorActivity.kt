@@ -92,7 +92,6 @@ import com.orion.emu.ingame.madeira
 import com.orion.emu.ui.LocalBare
 import com.orion.emu.ui.LocalThinDialogs
 import com.orion.emu.ui.glass
-import com.orion.emu.ui.nightSky
 import com.orion.emu.widget.InputControlsView
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -237,11 +236,7 @@ private fun EditorContent(
     BackHandler(layoutMenu) { layoutMenu = false }
 
     val editorTheme = LocalTheme.current
-    val editorCustomBg = editorTheme.customBackground && java.io.File(editorTheme.backgroundImagePath).isFile
-    BoxWithConstraints(
-        if (live) Modifier.fillMaxSize()
-        else Modifier.fillMaxSize().then(if (!editorCustomBg && !editorTheme.gradientBackground) Modifier.nightSky() else Modifier),
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         if (!live) ThemeBackground(editorTheme)
         if (!live) AndroidView({ view }, Modifier.fillMaxSize())
 
