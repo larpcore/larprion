@@ -22,6 +22,7 @@ import com.orion.emu.ui.padReturn
 import com.orion.emu.ui.padStart
 import androidx.compose.ui.graphics.ImageBitmap
 import com.orion.emu.ui.LocalBare
+import com.orion.emu.ui.LocalTheme
 import com.orion.emu.hud.DeviceReadings
 import java.util.Locale
 import androidx.compose.foundation.ScrollState
@@ -48,7 +49,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.orion.emu.hud.HudItem
 import com.orion.emu.ui.Halo
-import com.orion.emu.widget.GlassPainter
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,6 +76,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -103,7 +104,6 @@ import com.orion.emu.hud.HudSettings
 import com.orion.emu.hud.PerformanceHud
 import com.orion.emu.ui.Amber
 import com.orion.emu.ui.AmberDeep
-import com.orion.emu.ui.SheetFill
 import androidx.compose.ui.graphics.toArgb
 import com.orion.emu.ui.Danger
 import com.orion.emu.ui.GlassButton
@@ -164,11 +164,11 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
     Column(
         modifier.windowInsetsPadding(WindowInsets.displayCutout).padding(10.dp)
             .width(if (page != Page.MAIN) 328.dp else if (columns(session, microphone) == 4) 296.dp else 340.dp)
-            .madeira(24.dp, MENU_BACKING)
+            .menuPanel(28.dp)
             // taps on the panel itself must not reach the scrim behind it, which closes the menu
             .swallowTaps()
             .onFocusChanged { scope.focused = it.hasFocus }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (page != Page.MAIN) {
@@ -176,7 +176,8 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
                 Spacer(Modifier.width(10.dp))
             } else Spacer(Modifier.width(6.dp))
             Text(
-                if (page == Page.MAIN) session.sessionTitle else page.title, Modifier.weight(1f), color = Ink,
+                if (page == Page.MAIN) session.sessionTitle else page.title, Modifier.weight(1f),
+                color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(8.dp))
@@ -216,25 +217,25 @@ fun GameMenu(session: GameSession, page: Page, hud: HudSettings, actions: MenuAc
 /** The word that an achievement unlocked, on the same glass, low in the middle of the screen. */
 @Composable
 fun AchievementNews(appId: Int, achievement: Achievement, picture: ImageBitmap?) {
-    Row(Modifier.padding(bottom = 14.dp).widthIn(max = 380.dp).madeira(22.dp, MENU_BACKING).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(bottom = 14.dp).widthIn(max = 380.dp).menuPanel(24.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         AchievementIcon(appId, achievement, Modifier.size(46.dp), picture)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.padding(end = 10.dp)) {
-            Text("Achievement unlocked", color = Amber, style = MaterialTheme.typography.labelMedium.copy(shadow = Halo))
-            Text(achievement.name, color = Ink, style = MaterialTheme.typography.titleMedium.copy(shadow = Halo), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Achievement unlocked", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            Text(achievement.name, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (achievement.description.isNotEmpty()) {
-                Text(achievement.description, color = InkSoft, style = MaterialTheme.typography.bodySmall.copy(shadow = Halo), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(achievement.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/** A short notice in the glass of the achievement one: [title] over [text]. */
+/** A short notice on the same Material surface as the achievement one: [title] over [text]. */
 @Composable
 fun Notice(title: String, text: String) {
-    Column(Modifier.padding(bottom = 14.dp).widthIn(max = 380.dp).madeira(22.dp, MENU_BACKING).padding(horizontal = 18.dp, vertical = 10.dp)) {
-        Text(title, color = Amber, style = MaterialTheme.typography.labelMedium.copy(shadow = Halo))
-        Text(text, color = Ink, style = MaterialTheme.typography.titleMedium.copy(shadow = Halo), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.padding(bottom = 14.dp).widthIn(max = 380.dp).menuPanel(24.dp).padding(horizontal = 18.dp, vertical = 12.dp)) {
+        Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+        Text(text, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -255,24 +256,18 @@ private fun Modifier.fadingEnds(scroll: ScrollState): Modifier = graphicsLayer(c
         )
     }
 
-/** The glass of the touch controls (GlassPainter) as a pane, drawn once for each size. */
-internal fun Modifier.madeira(radius: Dp, backing: Float): Modifier = drawWithCache {
-    val bitmap = Bitmap.createBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-    // SheetFill read inside the cache block: the snapshot read invalidates this cache when the theme changes
-    GlassPainter.panel(android.graphics.Canvas(bitmap), RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()), radius.toPx(), backing, density, SheetFill.toArgb())
-    val image = bitmap.asImageBitmap()
-    onDrawBehind { drawImage(image) }
+/** A Material 3 tonal panel used by the in-game menu, achievement notices and the controls editor. */
+@Composable
+internal fun Modifier.menuPanel(radius: Dp = 24.dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
 }
 
-/** The face of a touch button: exactly what the on-screen controls are drawn with. */
-private fun Modifier.touchButton(tint: Int): Modifier = drawWithCache {
-    val margin = (size.minDimension * 0.12f).toInt()
-    val bitmap = Bitmap.createBitmap((size.width.toInt() + margin * 2).coerceAtLeast(1), (size.height.toInt() + margin * 2).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-    val face = RectF(margin.toFloat(), margin.toFloat(), margin + size.width, margin + size.height)
-    GlassPainter.paint(android.graphics.Canvas(bitmap), face, face.height() / 2, tint, 235f, false, false, SheetFill.toArgb())
-    val image = bitmap.asImageBitmap()
-    onDrawBehind { drawImage(image, Offset(-margin.toFloat(), -margin.toFloat())) }
-}
+/** Compatibility name the controls editor still uses: the same Material 3 tonal pane. */
+@Composable
+internal fun Modifier.madeira(radius: Dp, backing: Float): Modifier = menuPanel(radius)
 
 /** Four tiles to a row while two rows hold them all, else five: the menu stays low over the game. */
 private fun columns(session: GameSession, microphone: Boolean): Int {
@@ -355,28 +350,35 @@ private fun Tile(
     icon: ImageVector, label: String, modifier: Modifier, on: Boolean = false, danger: Boolean = false,
     source: MutableInteractionSource? = null, ring: Float = 0f, onClick: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val container = when {
+        on -> if (danger) scheme.errorContainer else scheme.primaryContainer
+        else -> scheme.surfaceContainerHighest
+    }
+    val content = when {
+        on -> if (danger) scheme.onErrorContainer else scheme.onPrimaryContainer
+        danger -> scheme.error
+        else -> scheme.onSurfaceVariant
+    }
     Column(modifier.pressable(scale = 0.94f, source = source, onClick = onClick).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        val tint = when {
-            danger && on -> 0xFFE0473D.toInt()
-            on -> AmberDeep.toArgb()
-            else -> 0
-        }
-        val face = Modifier.size(46.dp).touchButton(tint).drawWithContent {
-            drawContent()
-            if (ring > 0f) {
-                val line = 3.dp.toPx()
-                drawArc(
-                    Ink, -90f, 360f * ring, useCenter = false, topLeft = Offset(line / 2, line / 2),
-                    size = Size(size.width - line, size.height - line), style = Stroke(line, cap = StrokeCap.Round),
-                )
+        val face = Modifier.size(46.dp).clip(CircleShape).background(container)
+            .then(if (on) Modifier.border(1.dp, if (danger) scheme.error else scheme.primary, CircleShape) else Modifier)
+            .drawWithContent {
+                drawContent()
+                if (ring > 0f) {
+                    val line = 3.dp.toPx()
+                    drawArc(
+                        scheme.error, -90f, 360f * ring, useCenter = false, topLeft = Offset(line / 2, line / 2),
+                        size = Size(size.width - line, size.height - line), style = Stroke(line, cap = StrokeCap.Round),
+                    )
+                }
             }
-        }
         Box(face, contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(22.dp), tint = if (danger && !on) Danger else Ink)
+            Icon(icon, null, Modifier.size(22.dp), tint = content)
         }
         Spacer(Modifier.height(5.dp))
         Text(
-            label, color = if (danger) Danger else Ink, style = MaterialTheme.typography.labelSmall.copy(shadow = Halo, lineHeight = 13.sp),
+            label, color = if (danger) scheme.error else scheme.onSurface, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp),
             textAlign = TextAlign.Center, minLines = 2, maxLines = 2,
         )
     }
@@ -458,7 +460,7 @@ private fun ControlsPage(session: GameSession, actions: MenuActions) {
 
 @Composable
 private fun Label(text: String) {
-    Text(text.uppercase(), Modifier.padding(start = 6.dp, top = 4.dp), color = InkSoft, style = MaterialTheme.typography.labelMedium.copy(shadow = Halo))
+    Text(text, Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
 }
 
 @Composable
@@ -501,18 +503,24 @@ private fun LabelledSlider(title: String, value: String, at: Float, range: Close
     }
 }
 
-/** A thing that is on or off, as one half of a line. */
+/** A thing that is on or off, as one half of a line, in Material 3 tonal chips. */
 @Composable
 private fun Pick(label: String, on: Boolean, modifier: Modifier, enabled: Boolean = true, toggle: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
+    val scheme = MaterialTheme.colorScheme
     Row(
         modifier.then(if (enabled) Modifier.pressable(scale = 0.96f, role = Role.Checkbox, onClick = toggle) else Modifier).clip(shape)
-            .background(if (on && enabled) Amber.copy(alpha = 0.25f) else Color(0x40000000)).border(1.dp, if (on && enabled) Amber.copy(alpha = 0.45f) else Color(0x26FFFFFF), shape)
-            .height(34.dp).padding(horizontal = 9.dp),
+            .background(if (on && enabled) scheme.secondaryContainer else scheme.surfaceContainerHighest)
+            .border(1.dp, if (on && enabled) scheme.primary else scheme.outlineVariant, shape)
+            .height(36.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), color = if (!enabled) InkFaint else if (on) Ink else InkSoft, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (on && enabled) Icon(Icons.Check, "Shown", Modifier.size(15.dp), tint = Amber)
+        Text(
+            label, Modifier.weight(1f),
+            color = if (!enabled) scheme.onSurface.copy(alpha = 0.38f) else if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (on && enabled) Icon(Icons.Check, "Shown", Modifier.size(15.dp), tint = scheme.primary)
     }
 }
 
@@ -919,7 +927,7 @@ private fun LogsPage(logs: GameLog) {
     LaunchedEffect(lines, following) {
         if (following && lines.isNotEmpty()) list.scrollToItem(lines.lastIndex)
     }
-    Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x66000000))) {
+    Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         if (lines.isEmpty()) {
             Text("Nothing logged yet", Modifier.align(Alignment.Center).padding(12.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium)
         } else {
@@ -951,7 +959,7 @@ private fun ProcessActions(process: ProcessInfo, session: GameSession, actions: 
         session.setAffinity(process, next)
     }
     Column(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x33000000)).padding(10.dp),
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -967,7 +975,7 @@ private fun ProcessActions(process: ProcessInfo, session: GameSession, actions: 
         val top = clocks.maxOfOrNull { it ?: 0 } ?: 0
         val fast = clocks.indices.filter { clocks[it] == top }.fold(0) { all, core -> all or (1 shl core) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Cores for this program, until it closes", Modifier.weight(1f), color = InkSoft, style = MaterialTheme.typography.labelMedium.copy(shadow = Halo))
+            Text("Cores for this program, until it closes", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
             CoreSet("All", mask and every == every) { use(every) }
             // only a processor with unequal cores has fast ones to pick
             if (fast != 0 && fast != every) CoreSet("Fast only", mask and every == fast) { use(fast) }
@@ -983,19 +991,22 @@ private fun ProcessActions(process: ProcessInfo, session: GameSession, actions: 
     }
 }
 
-/** One processor core as a small pane: lit from its edge when the program may run on it. */
+/** One processor core as a small pane: lit with the primary container when the program may run on it. */
 @Composable
 private fun Core(number: Int, megahertz: Int?, used: Boolean, modifier: Modifier, toggle: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier.pressable(scale = 0.94f, role = Role.Checkbox, onClick = toggle).clip(shape)
-            .background(if (used) Amber.copy(alpha = 0.20f) else Color(0x40000000)).border(1.dp, if (used) Amber.copy(alpha = 0.50f) else Color(0x1FFFFFFF), shape)
+            .background(if (used) scheme.secondaryContainer else scheme.surfaceContainerHigh)
+            .border(1.dp, if (used) scheme.primary else scheme.outlineVariant, shape)
             .padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("CPU $number", color = if (used) Ink else InkFaint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Text("CPU $number", color = if (used) scheme.onSecondaryContainer else scheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         if (megahertz != null) Text(
-            String.format(Locale.US, "%.1f GHz", megahertz / 1000f), color = if (used) InkSoft else InkFaint,
+            String.format(Locale.US, "%.1f GHz", megahertz / 1000f),
+            color = if (used) scheme.onSecondaryContainer.copy(alpha = 0.75f) else scheme.onSurfaceVariant.copy(alpha = 0.75f),
             style = MaterialTheme.typography.labelSmall, maxLines = 1,
         )
     }
@@ -1004,11 +1015,13 @@ private fun Core(number: Int, megahertz: Int?, used: Boolean, modifier: Modifier
 @Composable
 private fun CoreSet(label: String, chosen: Boolean, pick: () -> Unit) {
     val shape = RoundedCornerShape(9.dp)
+    val scheme = MaterialTheme.colorScheme
     Text(
         label,
         Modifier.pressable(scale = 0.94f, onClick = pick).clip(shape)
-            .background(if (chosen) Amber.copy(alpha = 0.20f) else Color(0x40000000)).border(1.dp, if (chosen) Amber.copy(alpha = 0.50f) else Color(0x1FFFFFFF), shape)
+            .background(if (chosen) scheme.secondaryContainer else scheme.surfaceContainerHigh)
+            .border(1.dp, if (chosen) scheme.primary else scheme.outlineVariant, shape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
-        color = if (chosen) Ink else InkSoft, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+        color = if (chosen) scheme.onSecondaryContainer else scheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1,
     )
 }

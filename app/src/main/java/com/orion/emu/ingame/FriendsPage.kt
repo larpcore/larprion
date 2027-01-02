@@ -26,7 +26,6 @@ import com.orion.emu.steam.FriendAction
 import com.orion.emu.steam.FriendsStatus
 import com.orion.emu.ui.Amber
 import com.orion.emu.ui.GlassButton
-import com.orion.emu.ui.Halo
 import com.orion.emu.ui.Ink
 import com.orion.emu.ui.InkSoft
 import com.orion.emu.ui.Segmented
@@ -133,5 +132,5 @@ private fun words(friend: Friend): String = when {
 
 @Composable
 private fun Note(text: String) {
-    Text(text, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium.copy(shadow = Halo))
+    Text(text, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium)
 }

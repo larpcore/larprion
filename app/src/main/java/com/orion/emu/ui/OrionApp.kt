@@ -167,7 +167,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
         val safe = WindowInsets.safeDrawing.asPaddingValues()
         // lists scroll beneath the system bars and the floating dock; this keeps their ends reachable
         val dock = PaddingValues(
-            start = safe.calculateStartPadding(direction) + if (landscape) (if (theme.material3) 92.dp else 66.dp) + screen.gutter else screen.gutter,
+            start = safe.calculateStartPadding(direction) + if (landscape) 68.dp + screen.gutter else screen.gutter,
             end = safe.calculateEndPadding(direction) + screen.gutter,
             top = safe.calculateTopPadding() + 12.dp,
             bottom = safe.calculateBottomPadding() + PadRoom + if (landscape) 16.dp else if (screen.tiny) 84.dp else 100.dp,
@@ -181,12 +181,8 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
         // the background layers get their own haze capture, which blurred cards (further down, as siblings,
         // never descendants of this node) sample; the moving sky is outside what the dock blurs, so that
         // the dock's blur does not have to follow it all the time
-        val customBg = theme.customBackground && java.io.File(theme.backgroundImagePath).isFile
         Box(Modifier.fillMaxSize().haze(BackdropHaze)) {
             ThemeBackground(theme)
-            // with blurred cards the sky sits inside their backdrop capture: repainting it at full frame
-            // rate forces a full re-blur every frame, so it ticks at ~15fps then (stars barely move)
-            if (resumed && !customBg && !theme.gradientBackground && !theme.material3) OrionSky(Modifier.fillMaxSize(), frameMs = if (theme.cardBlur) 66_700_000L else 16_700_000L)
         }
         Box(Modifier.fillMaxSize().then(if (resumed) Modifier.haze(haze) else Modifier).motionBlurred(model.stack.last().toString())) {
             var depth by remember { mutableStateOf(model.stack.size) }
@@ -235,8 +231,6 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                 }
             }
         }
-
-        if (resumed && !theme.material3) Snowfall(model.snowfall, Modifier.fillMaxSize())
 
         AnimatedVisibility(
             model.stack.last() == Screen.Home,
@@ -302,42 +296,6 @@ private fun Home(model: LibraryViewModel, host: Host, landscape: Boolean, paddin
 private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int) -> Unit, onAdd: () -> Unit) {
     val theme = LocalTheme.current
     val items = listOf(Icons.Home to "Library", Icons.Gamepad to "Controls", Icons.Gear to "Settings")
-    if (theme.material3) {
-        val view = LocalView.current
-        val choose = { i: Int -> if (i != selected) Feel.play(view, Feel.Cue.SELECT); onTab(i) }
-        if (landscape) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxHeight()) {
-                NavigationRailItem(
-                    selected = false, onClick = onAdd,
-                    icon = { Icon(Icons.Plus, "Add a game", Modifier.size(24.dp)) },
-                    label = { Text("Add") },
-                )
-                items.forEachIndexed { i, (icon, label) ->
-                    NavigationRailItem(
-                        selected = i == selected, onClick = { choose(i) },
-                        icon = { Icon(icon, label, Modifier.size(24.dp)) },
-                        label = { Text(label) },
-                    )
-                }
-            }
-        } else {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-                items.forEachIndexed { i, (icon, label) ->
-                    NavigationBarItem(
-                        selected = i == selected, onClick = { choose(i) },
-                        icon = { Icon(icon, label, Modifier.size(24.dp)) },
-                        label = { Text(label) },
-                    )
-                }
-                NavigationBarItem(
-                    selected = false, onClick = onAdd,
-                    icon = { Icon(Icons.Plus, "Add a game", Modifier.size(24.dp)) },
-                    label = { Text("Add") },
-                )
-            }
-        }
-        return
-    }
     val small = LocalScreenful.current.tiny
     // a sideways phone has little height: the vertical bar gets a smaller step so it doesn't eat two-thirds of the screen
     val step = (if (landscape) (if (small) 36.dp else 44.dp) else (if (small) 40.dp else 50.dp)) * theme.tabSizeScale
@@ -440,14 +398,15 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
 
     @Composable
     fun bar() {
+        val barColor = MaterialTheme.colorScheme.surfaceContainerHigh
         val glow = if (theme.tabBarGlow) Modifier.shadow(22.dp, shape, spotColor = theme.accentColor.copy(alpha = 0.55f), ambientColor = theme.accentColor.copy(alpha = 0.35f)) else Modifier
         val body = glow.focusRequester(barFocus).focusGroup()
         val glassy = if (theme.liquidGlass) body.frosted(
             haze, shape, blurDp = theme.glassBlurDp, tintAlpha = theme.glassTintAlpha,
-            tintColor = theme.cardColor.copy(alpha = 1f), backgroundColor = theme.backgroundColor, highlight = theme.glassHighlight,
-        ) else body.shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(shape).background(theme.cardColor.copy(alpha = 0.97f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f + theme.glassHighlight * 0.3f), shape)
+            tintColor = barColor, backgroundColor = theme.backgroundColor, highlight = theme.glassHighlight,
+        ) else body.shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+            .clip(shape).background(barColor)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
         Box(glassy.then(swipe).padding(if (small) 4.dp else 5.dp)) {
             // the pill's own look: style, border and glow come from its settings, not the bar's
             val pillBorder = when (theme.pillStyle) {
@@ -476,15 +435,15 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
 
     @Composable
     fun add() {
-        val accent = theme.accentColor
+        val accent = MaterialTheme.colorScheme.primary
         Box(
             // the way from the button back to the tabs: left, or up when the dock stands at the side
             Modifier.focusProperties { if (landscape) up = barFocus else left = barFocus }
                 .pressable(scale = 0.88f, onClick = onAdd).size(step + 4.dp)
-                .shadow(18.dp, CircleShape, spotColor = if (theme.tabBarGlow) accent.copy(alpha = 0.6f) else AmberDeep, ambientColor = if (theme.tabBarGlow) accent.copy(alpha = 0.4f) else AmberDeep)
-                .clip(CircleShape).background(Brush.verticalGradient(listOf(accent.lightened(0.16f), accent.darkened(0.04f)))),
+                .shadow(18.dp, CircleShape, spotColor = if (theme.tabBarGlow) accent.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.2f), ambientColor = if (theme.tabBarGlow) accent.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.2f))
+                .clip(CircleShape).background(accent),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Plus, "Add a game", Modifier.size(25.dp), tint = onColor(accent)) }
+        ) { Icon(Icons.Plus, "Add a game", Modifier.size(25.dp), tint = MaterialTheme.colorScheme.onPrimary) }
     }
 
     // the button is part of the dock too, so the way back into the page works from it as from the tabs

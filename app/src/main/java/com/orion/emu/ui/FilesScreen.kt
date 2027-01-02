@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,16 +67,24 @@ import java.util.zip.ZipFile
 /** One place the manager can start in: a label and the folder it opens. */
 private class Location(val label: String, val detail: String, val dir: File)
 
-private fun locationsOf(host: Host, preferredContainer: Int?): List<Location> = buildList {
-    val storage = android.os.Environment.getExternalStorageDirectory()
-    if (storage != null) add(Location("Phone storage", "The phone's shared folders", storage))
+/** One row of a folder, with the disk checks already done off the main thread. */
+private class FileEntry(val file: File, val isDirectory: Boolean, val size: Long, val kind: FileKind)
+
+private class FilesPlaces(val preferred: Container?, val containers: List<Container>, val locations: List<Location>)
+
+private fun loadPlaces(host: Host, preferredContainer: Int): FilesPlaces {
     val containers = runCatching { ContainerManager(host.activity).containers }.getOrDefault(emptyList())
-    for (container in containers) {
-        add(Location("${container.name} · C:", "The container's own drive", File(container.rootDir, ".wine/drive_c")))
-        DosPaths.parse(container.drives).forEach { drive ->
-            if (drive.target.isNotEmpty()) add(Location("${container.name} · ${drive.letter}:", "A mapped Android folder", File(drive.target)))
+    val locations = buildList {
+        val storage = android.os.Environment.getExternalStorageDirectory()
+        if (storage != null) add(Location("Phone storage", "The phone's shared folders", storage))
+        for (container in containers) {
+            add(Location("${container.name} · C:", "The container's own drive", File(container.rootDir, ".wine/drive_c")))
+            DosPaths.parse(container.drives).forEach { drive ->
+                if (drive.target.isNotEmpty()) add(Location("${container.name} · ${drive.letter}:", "A mapped Android folder", File(drive.target)))
+            }
         }
     }
+    return FilesPlaces(containers.firstOrNull { it.id == preferredContainer }, containers, locations)
 }
 
 /** Everything a clipboard holds: files to move or copy, and whether a paste moves them. */
@@ -287,13 +297,18 @@ private suspend fun extract(file: File): String = withContext(Dispatchers.IO) {
 
 @Composable
 fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
-    val container = remember(preferredContainer) {
-        runCatching { ContainerManager(host.activity).getContainerById(preferredContainer) }.getOrNull()
-    }
-    val locations = remember(container) { locationsOf(host, preferredContainer) }
     val scope = rememberCoroutineScope()
-
-    var current by remember { mutableStateOf<File?>(container?.let { File(it.rootDir, ".wine/drive_c") }) }
+    val storage = remember { android.os.Environment.getExternalStorageDirectory()?.let { Location("Phone storage", "The phone's shared folders", it) } }
+    var places by remember(preferredContainer) { mutableStateOf(FilesPlaces(null, emptyList(), listOfNotNull(storage))) }
+    var loaded by remember(preferredContainer) { mutableStateOf(false) }
+    var current by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(preferredContainer) {
+        val found = withContext(Dispatchers.IO) { loadPlaces(host, preferredContainer) }
+        places = found
+        loaded = true
+        if (current == null && found.preferred != null) current = File(found.preferred.rootDir, ".wine/drive_c")
+    }
+    val locations = places.locations
     var clip by remember { mutableStateOf<Clip?>(null) }
     var confirmDelete by remember { mutableStateOf<List<File>>(emptyList()) }
     var renaming by remember { mutableStateOf<File?>(null) }
@@ -311,11 +326,14 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
 
     fun refresh() { tick++ }
 
-    val entries by produceState<List<File>?>(null, current, tick) {
+    val entries by produceState<List<FileEntry>?>(null, current, tick) {
         val dir = current
         value = if (dir == null) null else withContext(Dispatchers.IO) {
             runCatching {
-                dir.listFiles().orEmpty().sortedWith(compareBy<File> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                dir.listFiles().orEmpty().map { file ->
+                    val isDir = file.isDirectory
+                    FileEntry(file, isDir, if (isDir) 0L else file.length(), if (isDir) FileKind.PLAIN else kindOf(file))
+                }.sortedWith(compareBy<FileEntry> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.file.name })
             }.getOrNull()
         }
     }
@@ -415,27 +433,40 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
             label = "files",
         ) { folder ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = inner,
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            item {
-                SettingsGroup(if (folder == null) "Places" else folder?.path ?: "", wide) {
-                    when {
-                        folder == null -> for (place in locations) SettingRow(place.label, icon = if (place.label.contains("·")) Icons.Folder else Icons.Memory, detail = place.detail, value = place.dir.path, onClick = { go(place.dir) })
-                        else -> {
-                            SettingRow("New folder", icon = Icons.Add, onClick = { creatingFolder = true })
-                            val shown = entries
-                            when {
-                                shown == null -> CircularProgressIndicator(Modifier.padding(14.dp), color = Amber, strokeWidth = 2.dp)
-                                shown.isEmpty() -> SettingRow("Empty folder", icon = Icons.Package)
-                                else -> for (file in shown) FileRow(file,
-                                    onTap = {
-                                        when (kindOf(file)) {
-                                            FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> askInstall(file)
-                                            FileKind.RUN -> if (file.extension.equals("reg", true)) preview = file else runAsk = file
-                                            FileKind.PLAIN -> if (file.isDirectory) go(file) else preview = file
-                                        }
-                                    },
-                                    onMenu = { sheetFor = file })
-                            }
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (folder == null) 18.dp else 10.dp)) {
+            if (folder == null) {
+                item(key = "places") {
+                    SettingsGroup("Places", wide) {
+                        for (place in locations) SettingRow(place.label, icon = if (place.label.contains("·")) Icons.Folder else Icons.Memory, detail = place.detail, value = place.dir.path, onClick = { go(place.dir) })
+                        if (!loaded) SettingRow("Looking for containers…", icon = Icons.Sync, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) })
+                    }
+                }
+            } else {
+                item(key = "header") {
+                    SettingsGroup(folder.path, wide) {
+                        SettingRow("New folder", icon = Icons.Add, onClick = { creatingFolder = true })
+                        val shown = entries
+                        when {
+                            shown == null -> SettingRow("Reading folder…", icon = Icons.Folder, trailing = { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Amber) })
+                            shown.isEmpty() -> SettingRow("Empty folder", icon = Icons.Package)
+                        }
+                    }
+                }
+                val shown = entries
+                if (shown != null) {
+                    items(shown, key = { it.file.absolutePath }) { entry ->
+                        val file = entry.file
+                        SettingsGroup(null, wide) {
+                            FileRow(entry,
+                                onTap = {
+                                    when (entry.kind) {
+                                        FileKind.DRIVER, FileKind.PACKAGE, FileKind.PACK, FileKind.ARCHIVE, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> askInstall(file)
+                                        FileKind.RUN -> if (file.extension.equals("reg", true)) preview = file else runAsk = file
+                                        FileKind.PLAIN -> if (entry.isDirectory) go(file) else preview = file
+                                    }
+                                },
+                                onMenu = { sheetFor = file })
                         }
                     }
                 }
@@ -463,7 +494,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     }
 
     sheetFor?.let { file ->
-        val kind = kindOf(file)
+        val kind = if (file.isDirectory) FileKind.PLAIN else kindOf(file)
         GlassDialog(file.name, { sheetFor = null }) {
             SettingRow("Copy", icon = Icons.Download, onClick = { clip = Clip(listOf(file), false); sheetFor = null })
             SettingRow("Cut", icon = Icons.Sync, onClick = { clip = Clip(listOf(file), true); sheetFor = null })
@@ -600,7 +631,7 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
     runAsk?.let { file ->
         GlassDialog("Run in a container", { runAsk = null }) {
             Text("Which container should start \"${file.name}\"? Windows files only run inside one.", Modifier.padding(6.dp), color = Ink, style = MaterialTheme.typography.bodyMedium)
-            for (c in runCatching { ContainerManager(host.activity).containers }.getOrDefault(emptyList())) {
+            for (c in places.containers) {
                 SettingRow(c.name, icon = Icons.Folder, onClick = {
                     runAsk = null
                     runCatching { model.library.launchProgram(host.activity, c.id, file, file.name) }
@@ -678,19 +709,19 @@ fun FilesScreen(model: LibraryViewModel, host: Host, preferredContainer: Int) {
 /** One file's row: tap opens it (or offers its special action first); a long press opens everything else. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(file: File, onTap: () -> Unit, onMenu: () -> Unit) {
-    val kind = kindOf(file)
+private fun FileRow(entry: FileEntry, onTap: () -> Unit, onMenu: () -> Unit) {
+    val file = entry.file
     Box(Modifier.fillMaxWidth().combinedClickable(onClick = onTap, onLongClick = onMenu)) {
         SettingRow(
             file.name,
-            icon = if (file.isDirectory) Icons.Folder else Icons.Package,
-            detail = when (kind) {
+            icon = if (entry.isDirectory) Icons.Folder else Icons.Package,
+            detail = when (entry.kind) {
                 FileKind.DRIVER, FileKind.WRAPPER_ZIP, FileKind.PACK_ZIP -> "Tap to look inside and install"
                 FileKind.PACKAGE -> "Tap to install as a package"
                 FileKind.PACK -> "Tap to install as an Orion pack"
                 FileKind.ARCHIVE -> "Tap to extract it here"
                 FileKind.RUN -> if (file.extension.equals("reg", true)) "A registry file" else "Tap to run in a container"
-                FileKind.PLAIN -> if (file.isDirectory) "Folder" else "${file.length() / 1024} KB"
+                FileKind.PLAIN -> if (entry.isDirectory) "Folder" else "${entry.size / 1024} KB"
             },
         )
     }

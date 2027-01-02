@@ -22,15 +22,18 @@ val Material3PaletteStyles = listOf("Tonal Spot", "Vibrant", "Expressive", "Cont
 /** A theme after Material 3 has turned its seed into a complete set of color roles. */
 data class ResolvedTheme(
     val config: ThemeConfig,
-    /** The complete Material 3 scheme, or null for the app's own glass and custom themes. */
-    val material3: ColorScheme?,
+    /** The complete Material 3 scheme generated from the seed and any background/card overrides. */
+    val material3: ColorScheme,
     val dark: Boolean,
 )
 
 /** Builds every Material 3 role (primary/secondary/tertiary, surfaces, containers, outlines, error and their on-colors)
  *  from one seed colour, using the selected Material 3 scheme family (tonal spot by default). */
 @SuppressLint("RestrictedApi")
-fun material3ColorScheme(seedArgb: Int, dark: Boolean, style: String = "Tonal Spot", backgroundOverride: Int? = null): ColorScheme {
+fun material3ColorScheme(
+    seedArgb: Int, dark: Boolean, style: String = "Tonal Spot",
+    backgroundOverride: Int? = null, cardOverride: Int? = null,
+): ColorScheme {
     val hct = Hct.fromInt(seedArgb)
     val source = when (style) {
         "Vibrant" -> SchemeVibrant(hct, dark, 0.0)
@@ -57,12 +60,12 @@ fun material3ColorScheme(seedArgb: Int, dark: Boolean, style: String = "Tonal Sp
     val onTertiary = role(roles.onTertiary())
     val tertiaryContainer = role(roles.tertiaryContainer())
     val onTertiaryContainer = role(roles.onTertiaryContainer())
-    val background = role(roles.background())
-    val onBackground = role(roles.onBackground())
-    val surface = role(roles.surface())
-    val onSurface = role(roles.onSurface())
-    val surfaceVariant = role(roles.surfaceVariant())
-    val onSurfaceVariant = role(roles.onSurfaceVariant())
+    val generatedBackground = role(roles.background())
+    val generatedOnBackground = role(roles.onBackground())
+    val generatedSurface = role(roles.surface())
+    val generatedOnSurface = role(roles.onSurface())
+    val generatedSurfaceVariant = role(roles.surfaceVariant())
+    val generatedOnSurfaceVariant = role(roles.onSurfaceVariant())
     val inverseSurface = role(roles.inverseSurface())
     val inverseOnSurface = role(roles.inverseOnSurface())
     val error = role(roles.error())
@@ -72,6 +75,14 @@ fun material3ColorScheme(seedArgb: Int, dark: Boolean, style: String = "Tonal Sp
     val outline = role(roles.outline())
     val outlineVariant = role(roles.outlineVariant())
     val scrim = role(roles.scrim())
+    val surfaceTint = role(roles.surfaceTint())
+
+    var background = generatedBackground
+    var onBackground = generatedOnBackground
+    var surface = generatedSurface
+    var onSurface = generatedOnSurface
+    var surfaceVariant = generatedSurfaceVariant
+    var onSurfaceVariant = generatedOnSurfaceVariant
     var surfaceBright = role(roles.surfaceBright())
     var surfaceContainer = role(roles.surfaceContainer())
     var surfaceContainerHigh = role(roles.surfaceContainerHigh())
@@ -79,14 +90,22 @@ fun material3ColorScheme(seedArgb: Int, dark: Boolean, style: String = "Tonal Sp
     var surfaceContainerLow = role(roles.surfaceContainerLow())
     var surfaceContainerLowest = role(roles.surfaceContainerLowest())
     var surfaceDim = role(roles.surfaceDim())
-    val surfaceTint = role(roles.surfaceTint())
 
-    // A custom background recolours the whole surface family while keeping the generated roles (and their
-    // contrast) readable: the container layers step up or down from it the way Material's tonal surfaces do.
+    // A custom background recolours the surface family while keeping the generated accent roles. The
+    // container layers step from the chosen colour the way Material's tonal surfaces do, and text ink
+    // is picked against the chosen colour so a dark custom background in a light scheme stays readable.
     if (backgroundOverride != null) {
         val custom = Color(backgroundOverride)
-        val toward = if (dark) Color.White else Color.Black
+        val darkBg = (0.299f * custom.red + 0.587f * custom.green + 0.114f * custom.blue) < 0.5f
+        val ink = onColor(custom)
+        val toward = if (darkBg) Color.White else Color.Black
         fun step(alpha: Float) = lerpColor(custom, toward, alpha)
+        background = custom
+        surface = custom
+        onBackground = ink
+        onSurface = ink
+        surfaceVariant = step(0.08f)
+        onSurfaceVariant = ink.copy(alpha = 0.72f)
         surfaceBright = step(0.06f)
         surfaceDim = custom
         surfaceContainerLowest = custom
@@ -94,18 +113,22 @@ fun material3ColorScheme(seedArgb: Int, dark: Boolean, style: String = "Tonal Sp
         surfaceContainer = step(0.05f)
         surfaceContainerHigh = step(0.08f)
         surfaceContainerHighest = step(0.11f)
-        return buildScheme(
-            dark, primary, onPrimary, primaryContainer, onPrimaryContainer, inversePrimary, secondary, onSecondary,
-            secondaryContainer, onSecondaryContainer, tertiary, onTertiary, tertiaryContainer, onTertiaryContainer,
-            background = custom, onBackground = onSurface, surface = custom, onSurface = onSurface,
-            surfaceVariant = surfaceVariant, onSurfaceVariant = onSurfaceVariant, surfaceTint = surfaceTint,
-            inverseSurface = inverseSurface, inverseOnSurface = inverseOnSurface, error = error, onError = onError,
-            errorContainer = errorContainer, onErrorContainer = onErrorContainer, outline = outline,
-            outlineVariant = outlineVariant, scrim = scrim, surfaceBright = surfaceBright,
-            surfaceContainer = surfaceContainer, surfaceContainerHigh = surfaceContainerHigh,
-            surfaceContainerHighest = surfaceContainerHighest, surfaceContainerLow = surfaceContainerLow,
-            surfaceContainerLowest = surfaceContainerLowest, surfaceDim = surfaceDim,
-        )
+    }
+
+    if (cardOverride != null) {
+        val card = Color(cardOverride)
+        val darkCard = (0.299f * card.red + 0.587f * card.green + 0.114f * card.blue) < 0.5f
+        val ink = onColor(card)
+        val toward = if (darkCard) Color.White else Color.Black
+        fun step(alpha: Float) = lerpColor(card, toward, alpha)
+        onSurface = ink
+        surfaceVariant = step(0.05f)
+        onSurfaceVariant = ink.copy(alpha = 0.72f)
+        surfaceContainerLowest = step(-0.04f)
+        surfaceContainerLow = card
+        surfaceContainer = step(0.03f)
+        surfaceContainerHigh = card
+        surfaceContainerHighest = step(0.06f)
     }
 
     return buildScheme(
@@ -179,28 +202,28 @@ fun material3IsDark(config: ThemeConfig, systemDark: Boolean): Boolean = when (c
     else -> systemDark
 }
 
-/** Resolves the saved config into what is drawn now. Material 3 turns its seed into the full role scheme and maps
- *  the app's palette onto those roles; every other theme is its own fixed palette. */
+/** Resolves the saved config into what is drawn now. Material 3 turns the seed into the full role scheme and maps
+ *  the app's own palette onto those roles; every customization (background, card, motion, tab bar, wallpaper and
+ *  glass effects) stays active on top of it. */
 fun resolveTheme(config: ThemeConfig, systemDark: Boolean): ResolvedTheme {
-    if (!config.material3) return ResolvedTheme(config, null, systemDark)
     val dark = material3IsDark(config, systemDark)
-    val scheme = material3ColorScheme(
+    var scheme = material3ColorScheme(
         config.material3Seed.toInt(), dark, config.material3Style,
-        if (!config.material3AutoBackground && config.material3Background != 0L) config.material3Background.toInt() else null,
+        if (!config.material3AutoBackground) config.material3Background.toInt() else null,
+        if (!config.material3AutoCards) config.material3Card.toInt() else null,
     )
+    if (config.customTextColor) {
+        val ink = Color(config.textColor)
+        scheme = scheme.copy(
+            onSurface = ink, onBackground = ink,
+            onSurfaceVariant = ink.copy(alpha = 0.72f),
+        )
+    }
     val mapped = config.copy(
         accent = argbOf(scheme.primary),
         background = argbOf(scheme.surface),
         card = argbOf(scheme.surfaceContainerHigh),
-        themedCards = true,
-        cardOpacity = 1f,
-        cardBlur = false,
-        gradientBackground = false,
-        liquidGlass = false,
-        motionBlur = false,
-        customTextColor = false,
-        customHeadingColor = true,
-        headingColor = argbOf(scheme.onSurface),
+        headingColor = if (config.customHeadingColor) config.headingColor else argbOf(scheme.onSurface),
     )
     return ResolvedTheme(mapped, scheme, dark)
 }

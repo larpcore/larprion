@@ -225,11 +225,7 @@ fun OrionTheme(content: @Composable () -> Unit) {
         LocalCard provides theme.cardColor,
     ) {
     MaterialTheme(
-        colorScheme = resolved.material3 ?: darkColorScheme(
-            primary = theme.accentColor, onPrimary = onColor(theme.accentColor),
-            background = theme.backgroundColor, onBackground = smoothInkOn(theme.backgroundColor), surface = theme.backgroundColor, onSurface = smoothInkOn(theme.backgroundColor),
-            secondary = theme.accentColor.darkened(0.08f),
-        ),
+        colorScheme = resolved.material3,
         typography = base.copy(
             displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = if (Tr.current.rtl) 0.sp else (-0.7).sp, fontSize = 28.sp, lineHeight = 34.sp),
             headlineSmall = base.headlineSmall.copy(fontSize = 21.sp, lineHeight = 27.sp),
@@ -286,8 +282,7 @@ val LocalBare = compositionLocalOf { false }
 
 /** A pane of glass without blur: cheap enough for every card in a scrolling list. [base] lies beneath the glass. */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), base: Color = CardBase): Modifier =
-    if (ThemeStore.active.material3) clip(shape).background(base).border(1.dp, SurfaceInk.copy(alpha = 0.10f), shape)
-    else clip(shape).background(base).background(GlassFill).border(1.dp, GlassEdge, shape)
+    clip(shape).background(base).border(1.dp, SurfaceInk.copy(alpha = 0.10f), shape)
 
 fun Modifier.glassEdge(shape: Shape): Modifier = border(1.dp, GlassEdge, shape)
 
@@ -372,36 +367,19 @@ fun Modifier.pressable(
 
 @Composable
 fun AccentButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
-    if (LocalTheme.current.material3) {
-        Button(
-            onClick = onClick, enabled = enabled, modifier = modifier,
-            shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-        ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        }
-        return
-    }
-    val accent = LocalTheme.current.accentColor
-    Row(
-        modifier.pressable(enabled, ring = Color.White, onClick = onClick)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .shadow(10.dp, CircleShape, spotColor = accent.darkened(0.08f), ambientColor = accent.darkened(0.08f))
-            .clip(CircleShape).background(Brush.verticalGradient(listOf(accent.lightened(0.16f), accent.darkened(0.04f)))).heightIn(min = 44.dp).padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    Button(
+        onClick = onClick, enabled = enabled, modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(19.dp), tint = onColor(accent))
+            Icon(icon, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, color = onColor(accent), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
@@ -420,140 +398,64 @@ fun ButtonRow(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Ink, enabled: Boolean = true, onArt: Boolean = false, onClick: () -> Unit) {
-    if (LocalTheme.current.material3) {
-        val danger = tint == Danger
-        OutlinedButton(
-            onClick = onClick, enabled = enabled, modifier = modifier,
-            shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant),
-        ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        }
-        return
-    }
-    Row(
-        modifier.pressable(enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .glass(CircleShape, if (onArt) LocalTheme.current.cardColor.copy(alpha = 0.55f) else CardBase).heightIn(min = LocalButtonHeight.current).padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    val danger = tint == Danger
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant),
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(17.dp), tint = tint)
+            Icon(icon, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
 @Composable
 fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink, size: Dp = 40.dp, onArt: Boolean = false, onClick: () -> Unit) {
-    if (LocalTheme.current.material3) {
-        FilledTonalIconButton(
-            onClick = onClick, modifier = modifier.size(size),
-            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = if (tint == Danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-        ) { Icon(icon, label, Modifier.size(size * 0.5f)) }
-        return
-    }
-    val base = if (onArt) LocalTheme.current.cardColor.copy(alpha = 0.55f) else CardBase
-    Box(modifier.pressable(scale = 0.9f, onClick = onClick).size(size).glass(CircleShape, base), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(size * 0.5f), tint = tint)
-    }
+    FilledTonalIconButton(
+        onClick = onClick, modifier = modifier.size(size),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = if (tint == Danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    ) { Icon(icon, label, Modifier.size(size * 0.5f)) }
 }
 
-/** Tabs in one glass capsule; the light pill slides to the chosen one. */
+/** Tabs in one Material 3 segmented row. */
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     if (options.isEmpty()) return
     val safe = selected.coerceIn(0, options.lastIndex)
-    if (LocalTheme.current.material3) {
-        SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
-            options.forEachIndexed { index, option ->
-                SegmentedButton(
-                    selected = index == safe,
-                    onClick = { onSelect(index) },
-                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                    icon = {},
-                    label = {
-                        Text(
-                            option, style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        )
-                    },
-                )
-            }
-        }
-        return
-    }
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    // on a pane of glass (the in-game menu, the editor) it is as thin as the chips there
-    BoxWithConstraints(modifier.height(38.dp).glass(CircleShape, if (LocalBare.current) SurfaceInk.copy(alpha = 0.10f) else CardBase).padding(3.dp)) {
-        // Four tabs (the library's shelves, for one) still fit side by side on a phone; squeezing them all into
-        // the capsule is better than hiding the last ones behind a scroll. Only five or more scroll.
-        val slot = if (options.size <= 4) maxWidth / options.size else maxOf(maxWidth / options.size, 102.dp)
-        val total = slot * options.size
-        val scrollable = total > maxWidth + 0.5.dp
-        val at by animateDpAsState(slot * safe, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow), label = "pill")
-        LaunchedEffect(safe, scrollable, slot, maxWidth) {
-            if (scrollable) {
-                val centerPx = with(density) { (slot * safe + slot / 2 - maxWidth / 2).toPx() }.toInt().coerceAtLeast(0)
-                scroll.animateScrollTo(centerPx)
-            }
-        }
-        Box(if (scrollable) Modifier.fillMaxSize().clip(CircleShape).horizontalScroll(scroll) else Modifier.fillMaxSize()) {
-            Box(Modifier.width(total).fillMaxHeight()) {
-                Box(Modifier.offset(x = at).width(slot).fillMaxHeight().clip(CircleShape).background(Color(0x33FFFFFF)))
-                Row(Modifier.fillMaxSize()) {
-                    options.forEachIndexed { index, option ->
-                        val color by animateColorAsState(if (index == safe) Ink else InkSoft, label = "tab")
-                        Box(
-                            Modifier.width(slot).fillMaxHeight().clip(CircleShape)
-                                .pressable(role = Role.Tab) { onSelect(index) }
-                                .padding(horizontal = if (options.size <= 4) 4.dp else 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                option,
-                                color = color,
-                                style = MaterialTheme.typography.labelLarge,
-                                textAlign = TextAlign.Center,
-                                softWrap = false,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = index == safe,
+                onClick = { onSelect(index) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                icon = {},
+                label = {
+                    Text(
+                        option, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                },
+            )
         }
     }
 }
 
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, strong: Boolean = false) {
-    if (LocalTheme.current.material3) {
-        Surface(
-            modifier = modifier,
-            shape = CircleShape,
-            color = if (strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-        ) {
-            Text(text, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        }
-        return
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = if (strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(text, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
-    Text(
-        text,
-        modifier.clip(CircleShape).background(if (strong) AccentBrush else SolidColor(Color(0xA6101012)))
-            .border(1.dp, Color(0x33FFFFFF), CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
-        color = if (strong) OnAmber else Ink, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-    )
 }
 
 /** A toggle inside a row that already flips on press (see [SettingRow]) is not a focus stop of its own. */
@@ -562,29 +464,17 @@ private val LocalToggleFocusable = staticCompositionLocalOf { true }
 @Composable
 fun Toggle(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val toggleFocusable = LocalToggleFocusable.current
-    if (LocalTheme.current.material3) {
-        Switch(
-            checked = checked, onCheckedChange = onChange, enabled = enabled,
-            modifier = modifier.focusProperties { canFocus = toggleFocusable },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-            ),
-        )
-        return
-    }
-    val view = LocalView.current
-    val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "knob")
-    val track by animateColorAsState(if (checked) LocalTheme.current.accentColor.darkened(0.08f) else Color(0x33FFFFFF), label = "track")
-    Box(modifier.size(46.dp, 28.dp).alpha(if (enabled) 1f else 0.45f).focusProperties { canFocus = toggleFocusable && enabled }.pressable(enabled, scale = 0.94f, role = Role.Switch) {
-        Feel.play(view, if (checked) Feel.Cue.OFF else Feel.Cue.ON)
-        onChange(!checked)
-    }.clip(CircleShape).background(track)) {
-        Box(Modifier.offset(x = at, y = 2.dp).size(24.dp).shadow(4.dp, CircleShape).clip(CircleShape).background(Color.White))
-    }
+    Switch(
+        checked = checked, onCheckedChange = onChange, enabled = enabled,
+        modifier = modifier.focusProperties { canFocus = toggleFocusable },
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+            checkedTrackColor = MaterialTheme.colorScheme.primary,
+            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+        ),
+    )
 }
 
 /** Lines inside a dialog stand closer than the ones of a page. */
@@ -645,21 +535,15 @@ fun SettingRow(
     }
 }
 
-/** The small square an icon sits in; lit amber where a game keeps its own value. */
+/** The small square an icon sits in; lit with the primary container where a game keeps its own value. */
 @Composable
 fun IconTile(icon: ImageVector, lit: Boolean = false, modifier: Modifier = Modifier) {
-    if (LocalTheme.current.material3) {
-        Surface(
-            modifier = modifier.size(32.dp), shape = RoundedCornerShape(10.dp),
-            color = if (lit) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = if (lit) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        ) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp)) }
-        }
-        return
-    }
-    Box(modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(if (lit) Amber.copy(alpha = 0.22f) else SurfaceInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(18.dp), tint = if (lit) Amber else InkSoft)
+    Surface(
+        modifier = modifier.size(32.dp), shape = RoundedCornerShape(10.dp),
+        color = if (lit) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = if (lit) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp)) }
     }
 }
 
@@ -724,31 +608,37 @@ private fun NameAndValue(title: String, value: String?, detail: String?, variabl
 @Composable
 fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val bare = LocalBare.current
-    if (LocalTheme.current.material3) {
-        Column(modifier.fillMaxWidth()) {
-            if (title != null) Text(
-                com.orion.emu.i18n.Tr.t(title),
-                Modifier.padding(start = if (bare) 4.dp else 12.dp, bottom = 8.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge,
-            )
-            if (bare) Column(Modifier.fillMaxWidth(), content = content)
-            else Surface(
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { Column(Modifier.fillMaxWidth(), content = content) }
-        }
-        return
-    }
+    val theme = LocalTheme.current
+    val heading = if (theme.customHeadingColor) Color(theme.headingColor) else MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth()) {
         if (title != null) Text(
-            com.orion.emu.i18n.Tr.t(title).uppercase(), Modifier.padding(start = if (bare) 6.dp else 16.dp, bottom = if (bare) 2.dp else 6.dp),
-            // section labels sit on the background, not on the card below them (unless headings are customised)
-            color = (if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else onColor(LocalTheme.current.backgroundColor)).copy(alpha = if (bare) 0.68f else 0.46f), style = MaterialTheme.typography.labelMedium.copy(shadow = Halo),
+            com.orion.emu.i18n.Tr.t(title),
+            Modifier.padding(start = if (bare) 4.dp else 12.dp, bottom = 8.dp),
+            color = heading, style = MaterialTheme.typography.labelLarge,
         )
-        val themeNow = LocalTheme.current
-        val card = if (bare) Modifier else if (themeNow.cardBlur && LocalHazeActive.current) Modifier.blurredGlass(RoundedCornerShape(20.dp), themeNow).padding(vertical = 3.dp)
-        else Modifier.glass(RoundedCornerShape(20.dp), LocalCard.current).padding(vertical = 3.dp)
-        Column(Modifier.fillMaxWidth().then(card), content = content)
+        if (bare) Column(Modifier.fillMaxWidth(), content = content)
+        else if (theme.cardBlur && LocalHazeActive.current) {
+            val shape = RoundedCornerShape(24.dp)
+            val base = MaterialTheme.colorScheme.surfaceContainerLow
+            Column(
+                Modifier.fillMaxWidth().clip(shape)
+                    .hazeChild(
+                        BackdropHaze, shape,
+                        HazeStyle(
+                            backgroundColor = base,
+                            tints = listOf(HazeTint(base.copy(alpha = 0.45f))),
+                            blurRadius = theme.cardBlurDp.coerceIn(1f, 24f).dp,
+                            noiseFactor = 0f,
+                        ),
+                    )
+                    .background(base.copy(alpha = 0.72f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), shape),
+                content = content,
+            )
+        } else Surface(
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) { Column(Modifier.fillMaxWidth(), content = content) }
     }
 }
 
@@ -797,11 +687,10 @@ fun GlassField(
         onChange(next)
     }
     val onPad = if (Pad.active && !typing) Modifier.pressable(scale = 0.99f) { typing = true; padKeyboard = true; asked = true } else Modifier
-    val fieldSurface = if (LocalTheme.current.material3) Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+    val fieldSurface = Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
-    else Modifier.fillMaxWidth().glass(CircleShape)
-    Row(modifier.then(onPad).then(fieldSurface).heightIn(min = if (LocalTheme.current.material3) 56.dp else 42.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.then(onPad).then(fieldSurface).heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, Modifier.size(18.dp), tint = InkSoft)
             Spacer(Modifier.width(10.dp))
@@ -826,8 +715,8 @@ fun GlassField(
                         true
                     },
                 singleLine = true,
-                textStyle = TextStyle(color = if (LocalTheme.current.material3) MaterialTheme.colorScheme.onSurface else Ink, fontSize = MaterialTheme.typography.bodyLarge.fontSize),
-                cursorBrush = SolidColor(if (LocalTheme.current.material3) MaterialTheme.colorScheme.primary else Amber),
+                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = MaterialTheme.typography.bodyLarge.fontSize),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(
                     imeAction = if (onDone != null) ImeAction.Done else ImeAction.Default,
                     keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = !secret,
@@ -882,21 +771,17 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
                 .systemBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = if (cramped) 4.dp else 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val m3 = LocalTheme.current.material3
-            val dialogBase = if (m3) Modifier.widthIn(max = 380.dp).fillMaxWidth()
+            val dialogBase = Modifier.widthIn(max = 380.dp).fillMaxWidth()
                 .graphicsLayer { alpha = anim.value; val k = 0.94f + 0.06f * anim.value; scaleX = k; scaleY = k }
                 .clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
-            else Modifier.widthIn(max = 380.dp).fillMaxWidth()
-                .graphicsLayer { alpha = anim.value; val k = 0.94f + 0.06f * anim.value; scaleX = k; scaleY = k }
-                .clip(shape).background(if (thin) ThinFill else SheetFill).background(GlassFill).border(1.dp, GlassEdge, shape)
             Column(
-                dialogBase.pointerInput(Unit) { detectTapGestures {} }.padding(if (cramped) 6.dp else if (m3) 20.dp else 14.dp),
+                dialogBase.pointerInput(Unit) { detectTapGestures {} }.padding(if (cramped) 6.dp else 20.dp),
             ) {
                 if (!cramped) {
                     Text(
                         title, Modifier.padding(horizontal = 8.dp),
-                        color = if (m3) MaterialTheme.colorScheme.onSurface else if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else Ink,
+                        color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Spacer(Modifier.height(10.dp))
@@ -1010,21 +895,8 @@ fun GlassSlider(
         }
     }
     val ring = if (enabled && held && Pad.active) Modifier.border(2.dp, Amber, CircleShape) else Modifier
-    if (LocalTheme.current.material3) {
-        Slider(
-            shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(40.dp), enabled = enabled, valueRange = range,
-            onValueChangeFinished = { dragValue = null; onDone?.invoke() },
-        )
-    } else {
-        Slider(
-            shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(32.dp), enabled = enabled, valueRange = range,
-            onValueChangeFinished = { dragValue = null; onDone?.invoke() },
-            thumb = { Box(Modifier.size(20.dp).shadow(4.dp, CircleShape).clip(CircleShape).background(Color.White)) },
-            track = {
-                Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0x33FFFFFF))) {
-                    Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(LocalTheme.current.accentColor.darkened(0.08f)))
-                }
-            },
-        )
-    }
+    Slider(
+        shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(40.dp), enabled = enabled, valueRange = range,
+        onValueChangeFinished = { dragValue = null; onDone?.invoke() },
+    )
 }
