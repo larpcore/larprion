@@ -519,6 +519,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (shortcutPath != null && !shortcutPath.isEmpty()) {
             shortcut = new Shortcut(container, new File(shortcutPath));
         }
+        // Sustained performance mode is off by default; a shortcut can override its container
+        String sustainedPerformance = container.getExtra("sustainedPerformance", "0");
+        if (shortcut != null) sustainedPerformance = shortcut.getExtra("sustainedPerformance", sustainedPerformance);
+        getWindow().setSustainedPerformanceMode("1".equals(sustainedPerformance));
         boolean directController = shortcut == null || !"0".equals(shortcut.getExtra("directController", "1"));
         winHandler.setDirectControllerEnabled(directController);
         winHandler.setStickUpdateRate(shortcut != null ? shortcut.getExtra("stickUpdateRate", "auto") : "auto");

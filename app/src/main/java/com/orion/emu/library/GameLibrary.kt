@@ -1080,6 +1080,7 @@ class GameLibrary(context: Context) {
         "ramBoosterEnabled" to c.getExtra("ramBoosterEnabled", "0"),
         "ramBoosterToastEnabled" to c.getExtra("ramBoosterToastEnabled", "1"),
         "ramBoosterProfile" to c.getExtra("ramBoosterProfile", "smart"),
+        "sustainedPerformance" to c.getExtra("sustainedPerformance", "0"),
         "forceSsbs" to c.getExtra("forceSsbs", "1"),
         "logConfig" to c.getExtra("logConfig", ""),
         "envVars" to c.envVars,
@@ -1150,6 +1151,7 @@ class GameLibrary(context: Context) {
                 "ramBoosterEnabled" -> c.putExtra("ramBoosterEnabled", value)
                 "ramBoosterToastEnabled" -> c.putExtra("ramBoosterToastEnabled", value)
                 "ramBoosterProfile" -> c.putExtra("ramBoosterProfile", value)
+                "sustainedPerformance" -> c.putExtra("sustainedPerformance", value)
                 "forceSsbs" -> c.putExtra("forceSsbs", value)
                 "logConfig" -> c.putExtra("logConfig", value)
                 "envVars" -> c.envVars = value
@@ -1579,7 +1581,7 @@ class GameLibrary(context: Context) {
             "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "syncCpuTopology", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "runAsAdmin", "logConfig",
             "envVars", "dllOverrides", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
             "directController", "stickUpdateRate", "controllerIdentity", "rumbleTarget", "rumbleIntensity", "rumbleMotors",
-            "orionOverlay",
+            "orionOverlay", "sustainedPerformance",
         )
     }
 }

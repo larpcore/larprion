@@ -153,6 +153,7 @@ private object O {
     val ramBoosterEnabled = Option("ramBoosterEnabled", fallback = "0")
     val ramBoosterToast = Option("ramBoosterToastEnabled", fallback = "1")
     val ramBoosterProfile = Option("ramBoosterProfile", fallback = "smart")
+    val sustainedPerformance = Option("sustainedPerformance", fallback = "0")
 
     val audio = Option("audioDriver", fallback = "pulseaudio")
     val soundFont = Option("midiSoundFont")
@@ -986,6 +987,14 @@ private fun SetupEditor.ProcessorSection() {
             )
             Switch("Show RAM Booster notifications", O.ramBoosterToast, "Show notices while boosting", icon = Icons.Bell)
         }
+    }
+    SettingsGroup("Performance") {
+        Switch(
+            "Sustained performance mode",
+            O.sustainedPerformance,
+            "Asks Android to hold a steady performance level for long sessions instead of short boosts; support varies by device",
+            icon = Icons.Gauge,
+        )
     }
 }
 
