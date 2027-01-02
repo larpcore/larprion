@@ -144,9 +144,14 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                     else "${theme.preset} glass theme${if (theme.liquidGlass) " with liquid-glass bar" else ""}${if (theme.motionBlur) ", motion blur on" else ""}",
                     onClick = { model.open(Screen.ThemeSettings) },
                 )
-                if (!theme.material3) SettingRow("Motion blur", detail = "The whole UI smears briefly while screens and tabs change", icon = Icons.Bolt, trailing = {
-                    Toggle(theme.motionBlur) { on -> ThemeStore.modify(context) { it.copy(motionBlur = on).asCustom() } }
-                })
+                SettingRow(
+                    "Motion blur",
+                    detail = if (theme.material3) "Available in Glass mode" else "The whole UI smears briefly while screens and tabs change",
+                    icon = Icons.Bolt, enabled = !theme.material3,
+                    trailing = {
+                        Toggle(theme.motionBlur, enabled = !theme.material3) { on -> ThemeStore.modify(context) { it.copy(motionBlur = on).asCustom() } }
+                    },
+                )
             }
         }
         item {

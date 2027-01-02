@@ -654,8 +654,8 @@ private fun SliderRow(
 }
 
 @Composable
-private fun ToggleRow(title: String, detail: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, value: Boolean, onChange: (Boolean) -> Unit) {
-    SettingRow(title, detail = detail, icon = icon, trailing = { Toggle(value) { onChange(it) } })
+private fun ToggleRow(title: String, detail: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    SettingRow(title, detail = detail, icon = icon, enabled = enabled, trailing = { Toggle(value, enabled = enabled) { onChange(it) } })
 }
 
 private val QuickColors = listOf(
@@ -1083,11 +1083,16 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                         SliderRow("Card blur radius", config.cardBlurDp.coerceIn(0f, 24f), 0f..24f, "${config.cardBlurDp.coerceIn(0f, 24f).toInt()} dp", config.cardBlur) { patch { cfg -> cfg.copy(cardBlurDp = it)  } }
                     }
                 }
-                item {
-                    SettingsGroup("Motion blur", wide) {
-                        ToggleRow("Motion blur", "The whole UI smears briefly while screens and tabs change", Icons.Bolt, config.motionBlur) { patch { cfg -> cfg.copy(motionBlur = it)  } }
-                        SliderRow("Blur intensity", config.motionBlurAmount, 0f..24f, "${config.motionBlurAmount.toInt()} dp", config.motionBlur) { patch { cfg -> cfg.copy(motionBlurAmount = it)  } }
-                    }
+            }
+            item {
+                val motionEnabled = !config.material3
+                SettingsGroup("Motion blur", wide) {
+                    ToggleRow(
+                        "Motion blur",
+                        if (config.material3) "Available in Glass mode — Material 3 uses standard motion" else "The whole UI smears briefly while screens and tabs change",
+                        Icons.Bolt, config.motionBlur, enabled = motionEnabled,
+                    ) { patch { cfg -> cfg.copy(motionBlur = it) } }
+                    SliderRow("Blur intensity", config.motionBlurAmount, 0f..24f, "${config.motionBlurAmount.toInt()} dp", config.motionBlur && motionEnabled) { patch { cfg -> cfg.copy(motionBlurAmount = it) } }
                 }
             }
             item {

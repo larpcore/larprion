@@ -560,11 +560,11 @@ fun Chip(text: String, modifier: Modifier = Modifier, strong: Boolean = false) {
 private val LocalToggleFocusable = staticCompositionLocalOf { true }
 
 @Composable
-fun Toggle(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+fun Toggle(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val toggleFocusable = LocalToggleFocusable.current
     if (LocalTheme.current.material3) {
         Switch(
-            checked = checked, onCheckedChange = onChange,
+            checked = checked, onCheckedChange = onChange, enabled = enabled,
             modifier = modifier.focusProperties { canFocus = toggleFocusable },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
@@ -579,7 +579,7 @@ fun Toggle(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) 
     val view = LocalView.current
     val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "knob")
     val track by animateColorAsState(if (checked) LocalTheme.current.accentColor.darkened(0.08f) else Color(0x33FFFFFF), label = "track")
-    Box(modifier.size(46.dp, 28.dp).focusProperties { canFocus = toggleFocusable }.pressable(scale = 0.94f, role = Role.Switch) {
+    Box(modifier.size(46.dp, 28.dp).alpha(if (enabled) 1f else 0.45f).focusProperties { canFocus = toggleFocusable && enabled }.pressable(enabled, scale = 0.94f, role = Role.Switch) {
         Feel.play(view, if (checked) Feel.Cue.OFF else Feel.Cue.ON)
         onChange(!checked)
     }.clip(CircleShape).background(track)) {
