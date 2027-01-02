@@ -126,7 +126,7 @@ data class ThemeConfig(
 ) {
     val accentColor: Color get() = Color(accent)
     val backgroundColor: Color get() = Color(background)
-    val cardColor: Color get() = if (themedCards) Color(card).copy(alpha = cardOpacity) else Color(0xF20A0A0C)
+    val cardColor: Color get() = if (themedCards) Color(card).copy(alpha = cardOpacity.coerceIn(0.2f, 1f)) else Color(0xF20A0A0C)
     fun asCustom(): ThemeConfig = if (preset == "Custom") this else copy(preset = "Custom")
 }
 
@@ -273,7 +273,7 @@ fun applyThemeColors(config: ThemeConfig, scheme: androidx.compose.material3.Col
         AmberDeep = scheme.primary
         OnAmber = scheme.onPrimary
         Night = scheme.surface
-        SheetFill = scheme.surfaceContainerHigh
+        SheetFill = scheme.surfaceContainerHigh.copy(alpha = config.cardOpacity.coerceIn(0.2f, 1f))
         Ink = scheme.onSurface
         SurfaceInk = scheme.onSurface
         InkSoft = scheme.onSurfaceVariant
@@ -535,7 +535,7 @@ object ThemeStore {
             backgroundDim = float("backgroundDim", d.backgroundDim), backgroundBlurDp = float("backgroundBlurDp", d.backgroundBlurDp),
             backgroundZoom = float("backgroundZoom", d.backgroundZoom),
             adaptColorsFromBackground = bool("adaptColorsFromBackground", d.adaptColorsFromBackground),
-            themedCards = bool("themedCards", d.themedCards), cardOpacity = float("cardOpacity", d.cardOpacity),
+            themedCards = bool("themedCards", d.themedCards), cardOpacity = float("cardOpacity", d.cardOpacity).coerceIn(0.2f, 1f),
             cardBlur = bool("cardBlur", d.cardBlur), cardBlurDp = float("cardBlurDp", d.cardBlurDp),
             customTextColor = bool("customTextColor", d.customTextColor), textColor = long("textColor", d.textColor),
             customHeadingColor = bool("customHeadingColor", d.customHeadingColor), headingColor = long("headingColor", d.headingColor),
@@ -1140,6 +1140,7 @@ fun ThemeSettingsScreen(model: LibraryViewModel, host: Host) {
                     if (!config.material3AutoCards) {
                         ColorPicker("Cards", Icons.Layers, Color(config.material3Card)) { patch { cfg -> cfg.copy(material3Card = argbOf(it.copy(alpha = 1f)), material3AutoCards = false) } }
                     }
+                    SliderRow("Card opacity", config.cardOpacity, 0.2f..1f, "${(config.cardOpacity * 100).toInt()}%") { patch { cfg -> cfg.copy(cardOpacity = it.coerceIn(0.2f, 1f)) } }
                     ToggleRow("Custom text color", "Text everywhere uses your color instead of one picked for the surfaces", Icons.Lines, config.customTextColor) { patch { cfg -> cfg.copy(customTextColor = it) } }
                     if (config.customTextColor) ColorPicker("Text", Icons.Lines, Color(config.textColor)) { patch { cfg -> cfg.copy(textColor = argbOf(it.copy(alpha = 1f))) } }
                     ToggleRow("Custom heading color", "Page titles, section titles and dialog titles", Icons.Pencil, config.customHeadingColor) { patch { cfg -> cfg.copy(customHeadingColor = it) } }

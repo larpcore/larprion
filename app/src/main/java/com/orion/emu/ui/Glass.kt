@@ -616,6 +616,7 @@ fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Compo
             Modifier.padding(start = if (bare) 4.dp else 12.dp, bottom = 8.dp),
             color = heading, style = MaterialTheme.typography.labelLarge,
         )
+        val opacity = theme.cardOpacity.coerceIn(0.2f, 1f)
         if (bare) Column(Modifier.fillMaxWidth(), content = content)
         else if (theme.cardBlur && LocalHazeActive.current) {
             val shape = RoundedCornerShape(24.dp)
@@ -631,13 +632,13 @@ fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Compo
                             noiseFactor = 0f,
                         ),
                     )
-                    .background(base.copy(alpha = 0.72f))
+                    .background(base.copy(alpha = 0.72f * opacity))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), shape),
                 content = content,
             )
         } else Surface(
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = opacity),
         ) { Column(Modifier.fillMaxWidth(), content = content) }
     }
 }
@@ -771,9 +772,14 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
                 .systemBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = if (cramped) 4.dp else 16.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val dialogColor = run {
+                val base = MaterialTheme.colorScheme.surfaceContainerHigh
+                val opacity = LocalTheme.current.cardOpacity.coerceIn(0.2f, 1f)
+                base.copy(alpha = if (thin) 0.62f * opacity else opacity)
+            }
             val dialogBase = Modifier.widthIn(max = 380.dp).fillMaxWidth()
                 .graphicsLayer { alpha = anim.value; val k = 0.94f + 0.06f * anim.value; scaleX = k; scaleY = k }
-                .clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clip(RoundedCornerShape(28.dp)).background(dialogColor)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
             Column(
                 dialogBase.pointerInput(Unit) { detectTapGestures {} }.padding(if (cramped) 6.dp else 20.dp),

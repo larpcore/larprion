@@ -260,8 +260,9 @@ private fun Modifier.fadingEnds(scroll: ScrollState): Modifier = graphicsLayer(c
 @Composable
 internal fun Modifier.menuPanel(radius: Dp = 24.dp): Modifier {
     val shape = RoundedCornerShape(radius)
+    val fill = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = LocalTheme.current.cardOpacity.coerceIn(0.2f, 1f))
     return clip(shape)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        .background(fill)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
 }
 
